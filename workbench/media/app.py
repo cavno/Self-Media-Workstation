@@ -28,7 +28,7 @@ def window(smoke=False):
 
     ttk.Label(box, text="第一步：转写录像", style="H.TLabel").pack(anchor="w")
     ttk.Label(box, text="选择录像，得到“文稿”文件，再到工作台的“视频”页导入、校对。录像不会上传。", wraplength=wrap).pack(anchor="w", pady=(2, 6))
-    ttk.Label(box, text="专有名词，用逗号隔开（选填，能让人名和术语写得更准）").pack(anchor="w")
+    ttk.Label(box, text="专有名词，用逗号隔开（选填）。最多约 25 个，重要的写在前面").pack(anchor="w")
     words = tk.Text(box, height=3, font=font, wrap="word")
     words.pack(fill="x", pady=(2, 8))
     memo = W.home() / "words.txt"

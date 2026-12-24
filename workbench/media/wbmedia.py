@@ -7,7 +7,8 @@ from pathlib import Path
 
 VERSION = "1"
 RATE = 16000
-PAD, GAP, LONG = int(RATE * 0.25), int(RATE * 1.2), RATE * 26  # 段落前后余量、合并的最大停顿、一段的最长时间
+PAD, GAP = int(RATE * 0.25), int(RATE * 1.2)  # 段落前后余量、合并的最大停顿
+ROOM = 512 - 45  # Fun-ASR-Nano 一次最多处理的量，减去固定提示词。声音每秒约占 17，写出的文字每秒约占 7，专有名词也占用
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 EXE = ".exe" if os.name == "nt" else ""
 NOWIN = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
@@ -190,6 +191,34 @@ def load_models(hotwords="", threads=0):
     return para, nano, s.VoiceActivityDetector(c, buffer_size_in_seconds=60)
 
 
+def word_cost(t):
+    return len(re.findall(r"[^\x00-\x7f]", t)) + 2 * len(re.findall(r"[\x21-\x2b\x2d-\x7e]+", t)) + 1
+
+
+def pick_words(hotwords):
+    """专有名词太多会挤掉声音的位置，按顺序只取放得下的。返回 (采用的词, 一段最长几秒)。"""
+    out, used = [], 0
+    for w in dict.fromkeys(x.strip() for x in re.split(r"[,，、;；\n]", hotwords) if x.strip()):
+        if used + word_cost(w) <= 120:
+            out.append(w)
+            used += word_cost(w)
+    return ",".join(out), min(18, int((ROOM - used) / 24))
+
+
+def cut(x, most):
+    """把过长的一段在最安静的地方切开，返回 [(起, 止)]。"""
+    import numpy as np
+    out, a = [], 0
+    while len(x) - a > most:
+        lo, step = a + most * 2 // 3, RATE // 10
+        n = (a + most - lo) // step
+        quiet = np.abs(x[lo:lo + n * step]).reshape(n, step).mean(axis=1)
+        b = lo + int(quiet.argmin()) * step + step // 2
+        out.append((a, b))
+        a = b
+    return out + [(a, len(x))]
+
+
 def hear(rec, x):
     st = rec.create_stream()
     st.accept_waveform(RATE, x)
@@ -276,6 +305,8 @@ def transcribe(video, out=None, hotwords="", progress=lambda done, total, note: 
     if not info["audio"]:
         raise Problem("这个视频没有声音，无法转写")
     progress(0, 1, "正在载入语音模型")
+    hotwords, sec = pick_words(hotwords)
+    most = RATE * sec
     para, nano, vad = models or load_models(hotwords)
     vad.reset()
     lines, win, pend = [], 512, []
@@ -294,8 +325,9 @@ def transcribe(video, out=None, hotwords="", progress=lambda done, total, note: 
         pend.clear()
         a, b = max(base, group[0] - PAD), min(group[1] + PAD, edge)
         x = buf[a - base:b - base].copy()
-        r = hear(para, x)
-        lines.extend(merge(hear(nano, x).text, r.tokens, r.timestamps, a / RATE, b / RATE))
+        for i, j in cut(x, most + 2 * PAD):
+            r = hear(para, x[i:j])
+            lines.extend(merge(hear(nano, x[i:j]).text, r.tokens, r.timestamps, (a + i) / RATE, (a + j) / RATE))
         progress(min(b / RATE, dur), dur, "正在转写")
         buf, base, group = buf[group[1] - base:], group[1], None
 
@@ -305,7 +337,7 @@ def transcribe(video, out=None, hotwords="", progress=lambda done, total, note: 
             a = vad.front.start
             b = a + len(vad.front.samples)
             vad.pop()
-            if group and (a - group[1] > GAP or b - group[0] > LONG):
+            if group and (a - group[1] > GAP or b - group[0] > most):
                 flush(a)
             group = [group[0] if group else a, b]
         if group and (last or edge - group[1] > GAP + RATE and not vad.is_speech_detected()):
