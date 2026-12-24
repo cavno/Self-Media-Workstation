@@ -49,7 +49,7 @@
 - `app/core.js` 业务规则和默认配置，`app/ai.js` 提示词和拟答，`app/store.js` 存取，`app/app.js` 界面，`app/demo.js` 虚构资料和通用测试题
 - `projects/<项目>/project.json` 某个项目的初始配置和素材来源
 - `tools/build-project.js` 把项目配置转成数据库文档。只用于首次写入，之后在网页里改
-- `artifact.json` 发布时声明的能力和数据库规则
+- `artifact.json` 发布时声明的能力和数据库规则（`live_members`、`live_settings` 是第一版留下的规则，已不再使用，更新声明时要一并带上）
 
 ## 测试
 
