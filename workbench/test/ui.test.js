@@ -1,15 +1,8 @@
 // 用真浏览器走一遍网页。node workbench/test/ui.test.js [截图目录]
-const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert/strict');
-const app = path.join(__dirname, '../app'), out = process.argv[2];
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
-const boot = `;(()=>{const db=Mock.makeDb();window.__db=db;const o=new URLSearchParams(location.search);
-window.claude={use:async n=>({db,sample:(p)=>Mock.sample(p),user:{id:async()=>'u1',isOwner:async()=>!o.has('guest'),search:async()=>[{id:'u2',name:'小王'}]}})[n]||null}})();`;
+const { chromium } = require('playwright'), path = require('path'), assert = require('assert/strict');
+const serve = require('./serve.js'), out = process.argv[2];
 (async () => {
-  const srv = http.createServer((q, r) => {
-    const f = decodeURIComponent(q.url.split('?')[0]); if (f === '/mock.js') { r.setHeader('content-type', 'text/javascript'); return r.end(fs.readFileSync(path.join(__dirname, 'mock.js')) + boot); }
-    const p = path.join(app, f === '/' ? 'index.html' : f); if (!fs.existsSync(p)) { r.statusCode = 404; return r.end(); }
-    r.setHeader('content-type', types[path.extname(p)] + ';charset=utf-8'); let b = fs.readFileSync(p); if (p.endsWith('index.html')) b = b.toString().replace('<script src="core.js">', '<script src="mock.js"></script><script src="core.js">'); r.end(b);
-  }).listen(0); const url = `http://localhost:${srv.address().port}/`;
+  const { srv, url } = serve();
   const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1280, height: 860 } }), errs = [];
   pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type() === 'error' && !/favicon|404/.test(m.text()) && errs.push(m.text()));
   const B = n => pg.getByRole('button', { name: n, exact: true }), shot = async n => out && pg.screenshot({ path: path.join(out, n + '.png') }), see = t => pg.getByText(t).first().waitFor({ timeout: 5000 });

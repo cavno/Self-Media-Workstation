@@ -10,15 +10,18 @@
     view: '查看留言', import: '录入留言', analyze: '用 AI 拟答', edit: '修改分类和草稿', transfer: '转交', review: '审核回复', copy: '复制已批准文案', ext: '登记和核验发布',
     task: '处理任务', assign: '指派任务', 'kb.edit': '提交资料', 'kb.confirm': '确认和停用资料', 'kb.internal': '查看内部资料',
     pause: '暂停账号', members: '管理成员', purge: '清除到期内容', audit: '查看操作记录',
+    'v.view': '查看视频素材', 'v.add': '登记视频素材', 'v.rights': '确认和停用视频素材', 'v.edit': '校对字幕', 'v.confirm': '确认字幕稿',
   };
   const ROLES = [
-    { key: 'ops', name: '运营', actions: ['view', 'import', 'analyze', 'edit', 'transfer', 'kb.edit', 'copy'] },
-    { key: 'reviewer', name: '审核', actions: ['view', 'analyze', 'edit', 'transfer', 'review', 'task', 'ext', 'copy'] },
+    { key: 'ops', name: '运营', actions: ['view', 'import', 'analyze', 'edit', 'transfer', 'kb.edit', 'copy', 'v.view', 'v.add'] },
+    { key: 'reviewer', name: '审核', actions: ['v.view', 'view', 'analyze', 'edit', 'transfer', 'review', 'task', 'ext', 'copy'] },
     { key: 'kb', name: '资料确认', actions: ['view', 'kb.edit', 'kb.confirm', 'kb.internal', 'task'] },
-    { key: 'content', name: '内容确认', actions: ['view', 'task'] },
+    { key: 'content', name: '内容确认', actions: ['view', 'task', 'v.view', 'v.confirm'] },
     { key: 'handler', name: '经办', actions: ['view', 'task', 'ext', 'copy'] },
     { key: 'special', name: '专项处置', actions: ['view', 'task'] },
-    { key: 'admin', name: '管理', actions: ['view', 'assign', 'pause', 'members', 'purge', 'audit'] },
+    { key: 'admin', name: '管理', actions: ['view', 'assign', 'pause', 'members', 'purge', 'audit', 'v.view', 'v.rights'] },
+    { key: 'cutter', name: '剪辑', actions: ['v.view', 'v.add', 'v.edit'] },
+    { key: 'proof', name: '字幕校对', actions: ['v.view', 'v.edit'] },
   ];
   // 触发条件由哪个角色接手
   const ROUTES = {
@@ -31,7 +34,7 @@
       service: { label: 'AI小助手', scope: '致谢、介绍主理人、产品与服务、加入方式' },
       content: { label: 'AI内容助手', scope: '转述已发布的内容，回应观点、质疑、概念和推荐' },
     },
-    style: [], avoid: [], warnWords: [], roles: ROLES, routes: ROUTES, tests: [],
+    style: [], avoid: [], warnWords: [], terms: [], roles: ROLES, routes: ROUTES, tests: [],
   };
   // 补齐项目配置里没写的部分
   function project(p) {
