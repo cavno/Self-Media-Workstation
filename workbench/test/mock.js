@@ -21,14 +21,14 @@
     if (!inp.questions) {
       const items = inp.comment.split(/(?<=[。？！?!])/).filter(s => s.trim()).map(s => {
         const o = { quote: s, q: s, flags: [], reason: '测试判断', action: 'answer' };
-        if (/楼顶/.test(s)) return Object.assign(o, { intent: 'B', persona: 'staff', action: 'human', flags: ['crisis'] });
-        if (/真人|机器人/.test(s)) return Object.assign(o, { intent: 'D', persona: 'staff', action: 'human', flags: ['human', 'trade'] });
-        if (/报名|想报/.test(s)) return Object.assign(o, { intent: 'D', persona: 'staff', action: 'human', flags: ['trade'] });
-        if (/谁|哪位/.test(s)) return Object.assign(o, { intent: 'C', persona: 'staff' });
-        if (/S1|在哪/.test(s)) return Object.assign(o, { intent: 'D', persona: 'staff' });
-        if (/真清楚|真好/.test(s)) return Object.assign(o, { intent: 'A', persona: 'staff' });
-        if (/推不出|不认同/.test(s)) return Object.assign(o, { intent: 'B', persona: 'lecture', action: 'clarify' });
-        return Object.assign(o, { intent: 'B', persona: 'lecture' });
+        if (/楼顶/.test(s)) return Object.assign(o, { intent: 'B', persona: 'service', action: 'human', flags: ['crisis'] });
+        if (/真人|机器人/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service', action: 'human', flags: ['human', 'trade'] });
+        if (/报名|想报/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service', action: 'human', flags: ['trade'] });
+        if (/谁|哪位/.test(s)) return Object.assign(o, { intent: 'C', persona: 'service' });
+        if (/S1|在哪/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service' });
+        if (/真清楚|真好/.test(s)) return Object.assign(o, { intent: 'A', persona: 'service' });
+        if (/推不出|不认同/.test(s)) return Object.assign(o, { intent: 'B', persona: 'content', action: 'clarify' });
+        return Object.assign(o, { intent: 'B', persona: 'content' });
       });
       return { text: '```json\n' + JSON.stringify({ items, keywords: ['自由', '选择'] }) + '\n```', truncated: false };
     }
@@ -36,11 +36,11 @@
     for (const q of inp.questions) {
       if (inp.onlyPersona && q.persona !== inp.onlyPersona) { parts.push('另一部分不由我回答。'); out.push({ id: q.id, status: 'human', gap: '应由另一种身份回答' }); continue; }
       if (q.needClarify) { parts.push('你说的是哪一处推不出来？'); out.push({ id: q.id, status: 'clarify', gap: '不知道指哪一处' }); }
-      else if (/谁/.test(q.q) && src.has('K01')) { parts.push('讲者是林老师，讲授《思考练习》。'); cites.push({ id: 'K01', quote: '讲者叫林老师，讲授《思考练习》' }); out.push({ id: q.id, status: 'answered' }); }
+      else if (/谁/.test(q.q) && src.has('K01')) { parts.push('主理人是示例主理人，主讲《思考练习》。'); cites.push({ id: 'K01', quote: '对外称呼是“示例主理人”，主讲栏目《思考练习》' }); out.push({ id: q.id, status: 'answered' }); }
       else if (/S1/.test(q.q) && src.has('K04')) { parts.push('4 月 10 日 14 时，地点待定。'); cites.push({ id: 'K04', quote: '地点待定' }); out.push({ id: q.id, status: 'answered' }); }
-      else if (/自由|选择/.test(q.q) && src.has('K02')) { parts.push('讲座里说，能反思自己的选择和完全不受限制是两回事。'); cites.push({ id: 'K02', quote: '能反思自己的选择，与完全不受限制，是两个不同的问题' }); out.push({ id: q.id, status: 'answered' }); }
+      else if (/自由|选择/.test(q.q) && src.has('K02')) { parts.push('节目里说，能反思自己的选择和完全不受限制是两回事。'); cites.push({ id: 'K02', quote: '能反思自己的选择，与完全不受限制，是两个不同的问题' }); out.push({ id: q.id, status: 'answered' }); }
       else if (/清楚|好/.test(q.q)) { parts.push('谢谢你留意到这两个概念的区分。'); out.push({ id: q.id, status: 'answered' }); }
-      else if ([...src.keys()].some(k => /^L/.test(k))) { const s = [...src.values()].find(x => /^L/.test(x.id)); parts.push('讲稿里谈过这个。'); cites.push({ id: s.id, quote: s.text.slice(0, 15) }); out.push({ id: q.id, status: 'answered' }); }
+      else if ([...src.keys()].some(k => /^S\d/.test(k))) { const s = [...src.values()].find(x => /^S\d/.test(x.id)); parts.push('素材里谈过这个。'); cites.push({ id: s.id, quote: s.text.slice(0, 15) }); out.push({ id: q.id, status: 'answered' }); }
       else { parts.push('这一点还没有确认的信息。'); out.push({ id: q.id, status: 'human', gap: '没有资料', kind: 'gap' }); }
     }
     return { text: JSON.stringify({ text: inp.prefix + parts.join(''), cites, items: out, notes: [] }), truncated: false };

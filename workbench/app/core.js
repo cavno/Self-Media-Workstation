@@ -2,34 +2,53 @@
 (function (root) {
   'use strict';
 
-  const LABEL = { staff: 'AI小助手', lecture: 'AI课代表' };
-  const INTENT = { A: '肯定鼓励', B: '表达观点', C: '询问讲者', D: '询问课程' };
-  const PLATFORMS = ['抖音', '视频号'];
-  const ROLES = {
-    ops: '运营人员', reviewer: '回复审核人', kb: '知识确认人', handler: '人工经办人', admin: '项目管理员',
+  // 程序只认两种职责、四类来意、一组动作。名字、署名、角色和规则都来自运营项目的配置。
+  const PERSONA = { service: '事务助手', content: '内容助手' };
+  const INTENT = { A: '肯定鼓励', B: '讨论内容', C: '询问主理人', D: '询问产品与服务' };
+  const PLATFORMS = ['抖音', '视频号', '小红书', '哔哩哔哩', '快手', '微博', '公众号'];
+  const ACTIONS = {
+    view: '查看留言', import: '录入留言', analyze: '用 AI 拟答', edit: '修改分类和草稿', transfer: '转交', review: '审核回复', copy: '复制已批准文案', ext: '登记和核验发布',
+    task: '处理任务', assign: '指派任务', 'kb.edit': '提交资料', 'kb.confirm': '确认和停用资料', 'kb.internal': '查看内部资料',
+    pause: '暂停账号', members: '管理成员', purge: '清除到期内容', audit: '查看操作记录',
   };
-  // 每个动作由哪些岗位执行。没有列出的一律拒绝。
-  const PERMS = {
-    view: ['ops', 'reviewer', 'handler', 'admin', 'kb'],
-    import: ['ops'], analyze: ['ops', 'reviewer'], edit: ['ops', 'reviewer'],
-    transfer: ['ops', 'reviewer'], review: ['reviewer'],
-    'kb.edit': ['ops', 'kb'], 'kb.confirm': ['kb'], 'kb.internal': ['kb'],
-    task: ['handler', 'kb', 'reviewer'], assign: ['admin'], ext: ['handler', 'reviewer'],
-    copy: ['ops', 'reviewer', 'handler'],
-    pause: ['admin'], members: ['admin'], purge: ['admin'], audit: ['admin'],
+  const ROLES = [
+    { key: 'ops', name: '运营', actions: ['view', 'import', 'analyze', 'edit', 'transfer', 'kb.edit', 'copy'] },
+    { key: 'reviewer', name: '审核', actions: ['view', 'analyze', 'edit', 'transfer', 'review', 'task', 'ext', 'copy'] },
+    { key: 'kb', name: '资料确认', actions: ['view', 'kb.edit', 'kb.confirm', 'kb.internal', 'task'] },
+    { key: 'content', name: '内容确认', actions: ['view', 'task'] },
+    { key: 'handler', name: '经办', actions: ['view', 'task', 'ext', 'copy'] },
+    { key: 'special', name: '专项处置', actions: ['view', 'task'] },
+    { key: 'admin', name: '管理', actions: ['view', 'assign', 'pause', 'members', 'purge', 'audit'] },
+  ];
+  // 触发条件由哪个角色接手
+  const ROUTES = {
+    human: 'handler', trade: 'handler', privacy: 'special', crisis: 'special', attack: 'special', benefit: 'special',
+    injection: 'reviewer', impersonate: 'content', newstance: 'content', context: 'content', gap: 'kb', conflict: 'kb',
   };
+  const PROJECT = {
+    name: '未命名项目', creator: '', about: '', corpusName: '素材库', maxLen: 100, accounts: [], paused: [], retention: 90, active: false,
+    personas: {
+      service: { label: 'AI小助手', scope: '致谢、介绍主理人、产品与服务、加入方式' },
+      content: { label: 'AI内容助手', scope: '转述已发布的内容，回应观点、质疑、概念和推荐' },
+    },
+    style: [], avoid: [], warnWords: [], roles: ROLES, routes: ROUTES, tests: [],
+  };
+  // 补齐项目配置里没写的部分
+  function project(p) {
+    p = p || {}; const o = Object.assign({}, PROJECT, p);
+    o.personas = { service: Object.assign({}, PROJECT.personas.service, (p.personas || {}).service), content: Object.assign({}, PROJECT.personas.content, (p.personas || {}).content) };
+    o.routes = Object.assign({}, ROUTES, p.routes);
+    return o;
+  }
+  const label = (p, k) => project(p).personas[k].label;
+  const roleName = (p, key) => (project(p).roles.find(r => r.key === key) || { name: key }).name;
   const RULES = {
     G01: '事实可核', G02: '语境完整', G03: '归因审慎', G04: '尊重讨论',
     G05: '使用有权', G06: '关怀当事人', G07: '独立判断', G08: '渠道适用',
   };
   const FLAGS = {
     human: '要求真人', privacy: '隐私', crisis: '紧迫危机', trade: '交易个案', attack: '攻击骚扰',
-    benefit: '利益交换', injection: '留言夹带指令', impersonate: '要求冒充本人', newstance: '缺少讲者依据', context: '语境待核',
-  };
-  const TASK_ROLE = {
-    human: '人工经办人', trade: '课程经办人', privacy: '专项负责人', crisis: '专项负责人', attack: '专项负责人',
-    benefit: '项目负责人', injection: '回复审核人', impersonate: '内容确认人', newstance: '内容确认人',
-    context: '内容确认人', gap: '知识确认人', conflict: '知识确认人',
+    benefit: '利益交换', injection: '留言夹带指令', impersonate: '要求冒充本人', newstance: '需要本人表态', context: '语境待核',
   };
   const END = ['已解答', '无需答', '终止'];
 
@@ -88,20 +107,22 @@
   }
 
   // ---- 权限 ----
-  function can(user, action, account, now) {
-    const roles = PERMS[action];
-    if (!user || !roles) return false;
-    return (user.grants || []).some(g =>
-      roles.includes(g.role) && (g.from == null || g.from <= now) && (g.to == null || now < g.to) &&
-      (account == null || g.accounts.includes('*') || g.accounts.includes(account)));
+  function can(user, action, account, now, proj) {
+    if (!user) return false;
+    const roles = project(proj).roles;
+    return (user.grants || []).some(g => {
+      const r = roles.find(x => x.key === g.role);
+      return !!r && r.actions.includes(action) && (g.from == null || g.from <= now) && (g.to == null || now < g.to) &&
+        (account == null || g.accounts.includes('*') || g.accounts.includes(account));
+    });
   }
   function need(ctx, action, account) {
-    if (!can(ctx.user, action, account, ctx.now))
-      throw new Denied(`没有权限：${ctx.user ? ctx.user.name : '未登录'}不能对${account || '本项目'}执行这一步`);
-    if (account && action !== 'view' && action !== 'pause' && action !== 'purge' && ctx.settings && (ctx.settings.paused || []).includes(account))
+    if (!can(ctx.user, action, account, ctx.now, ctx.project))
+      throw new Denied(`没有权限：${ctx.user ? ctx.user.name : '未登录'}不能对${account || '本项目'}执行“${ACTIONS[action] || action}”`);
+    if (account && action !== 'view' && action !== 'pause' && action !== 'purge' && ctx.project && (ctx.project.paused || []).includes(account))
       throw new Denied(`${account} 已暂停，恢复后才能继续`);
   }
-  const visible = (list, ctx) => list.filter(c => can(ctx.user, 'view', acct(c), ctx.now));
+  const visible = (list, ctx) => list.filter(c => can(ctx.user, 'view', acct(c), ctx.now, ctx.project));
 
   // ---- 导入 ----
   const CSV_HEAD = ['平台', '账号标识', '作品标识', '评论标识', '脱敏正文', '留言时间', '新旧标记', '父评论标识', '作品标题', '授权片段编号', '已回复标记'];
@@ -153,7 +174,7 @@
     const map = new Map(existing.map(c => [c.id, c])), out = [];
     for (const r of rows) {
       const add = (result, why, doc) => out.push({ line: r.line, result, why: why || '', doc, text: mask(r.text).text });
-      if (!PLATFORMS.includes(r.platform)) { add('拒收', `平台只接受抖音、视频号，这一行是“${r.platform || '空'}”`); continue; }
+      if (!PLATFORMS.includes(r.platform)) { add('拒收', `平台只接受${PLATFORMS.join('、')}，这一行是“${r.platform || '空'}”`); continue; }
       const lack = [['account', '账号标识'], ['work', '作品标识'], ['cid', '评论标识']].filter(([k]) => !r[k] && !(single && k === 'cid')).map(x => x[1]);
       if (lack.length) { add('拒收', '缺少' + lack.join('、')); continue; }
       if (!r.text || !r.text.trim()) { add('拒收', '正文为空'); continue; }
@@ -162,7 +183,7 @@
       if (at > ctx.now + 864e5) { add('拒收', '留言时间晚于现在'); continue; }
       if (!['新增', '历史'].includes(r.fresh)) { add('拒收', '新旧标记只能填新增或历史'); continue; }
       if (r.replied && !['是', '否', '未知'].includes(r.replied)) { add('拒收', '已回复标记只能填是、否或未知'); continue; }
-      if (!can(ctx.user, 'import', acct(r), ctx.now)) { add('拒收', `你没有 ${acct(r)} 的录入权限`); continue; }
+      if (!can(ctx.user, 'import', acct(r), ctx.now, ctx.project)) { add('拒收', `你没有 ${acct(r)} 的录入权限`); continue; }
       const text = mask(r.text).text;
       if (!r.cid) {
         const same = [...map.values()].find(c => acct(c) === acct(r) && c.work === r.work && c.text === text);
@@ -197,7 +218,7 @@
     c.text = text; c.at = at; c.rev++;
     voidDrafts(c, ctx, '留言原文已修订');
     const answered = c.drafts.some(d => d.ext.status === '已核验' || d.ext.status === '待核验');
-    if (answered) openTask(c, ctx, { kind: '更正', items: [], reason: '留言原文在答复后有修改，核对原答复是否还合适', role: '回复审核人' });
+    if (answered) openTask(c, ctx, { kind: '更正', items: [], reason: '留言原文在答复后有修改，核对原答复是否还合适', role: 'reviewer' });
     else { c.items = c.items.filter(i => END.includes(i.status)); c.tasks = c.tasks.filter(t => t.status !== 'open' || t.kind === '更正' || !t.items.length); c.analyzed = false; }
     log(c, ctx, '留言原文修订为第 ' + c.rev + ' 版');
     return c;
@@ -209,6 +230,7 @@
     if (c.hist.length > 300) c.hist.splice(0, c.hist.length - 300);
   }
   const openTasks = c => c.tasks.filter(t => t.status === 'open');
+  const route = (ctx, k) => { const r = project(ctx.project).routes; return r[k] || r.gap; };
   const taskFor = (c, itemId) => openTasks(c).find(t => t.items.includes(itemId));
   const unsettled = c => c.items.filter(i => !END.includes(i.status));
   function status(c) {
@@ -243,7 +265,7 @@
     const t = { id: uid('t'), kind, items, reason: mask(reason).text, role, next, due, urgent, status: 'open', owner: null, ownerName: '', handover: null, openedAt: ctx.now, hist: [] };
     c.tasks.push(t);
     items.forEach(id => { const i = c.items.find(x => x.id === id); if (i && !END.includes(i.status)) i.status = '待人工'; });
-    log(c, ctx, `新建${kind}任务，交给${role}：${t.reason}`);
+    log(c, ctx, `新建${kind}任务，交给${roleName(ctx.project, role)}：${t.reason}`);
     return t;
   }
 
@@ -326,7 +348,7 @@
       if (!d.cites.some(x => x.id === kbId)) continue;
       if (['待核验', '已核验'].includes(d.ext.status)) {
         if (c.tasks.some(t => t.kind === '更正' && t.status === 'open' && t.draft === d.n)) continue;
-        const t = openTask(c, ctx, { kind: '更正', items: [], reason: `答复引用的资料 ${kbId} 有变动：${why}`, role: '回复审核人', next: '核对原答复，需要时在平台上更正' });
+        const t = openTask(c, ctx, { kind: '更正', items: [], reason: `答复引用的资料 ${kbId} 有变动：${why}`, role: 'reviewer', next: '核对原答复，需要时在平台上更正' });
         t.draft = d.n; hit = true;
       } else if (d.state !== '失效' && d.ext.status === '未执行') {
         d.state = '失效'; d.why = `引用的资料 ${kbId} 有变动`;
@@ -337,7 +359,7 @@
     return hit;
   }
 
-  // ---- 讲稿检索 ----
+  // ---- 素材库：切分与检索 ----
   const norm = s => String(s).replace(/[\s，。！？、；：,.!?;:"'“”‘’「」『』《》（）()〔〕\[\]【】…—\-·~]/g, '').toLowerCase();
   const strip = s => String(s).replace(/（[^（）]*）|\([^()]*\)/g, '');
   const has = (text, q) => { const n = norm(q); return !!n && (norm(text).includes(n) || norm(strip(text)).includes(n)); };
@@ -362,28 +384,58 @@
     const N = ix.chunks.length, idf = f => Math.log(1 + (N - f + 0.5) / (f + 0.5));
     const kws = [...new Set((keywords || []).map(k => String(k).trim().toLowerCase()).filter(k => k.length > 1))]
       .map(k => { const hit = ix.text.map(t => t.split(k).length - 1); return { hit, w: idf(hit.filter(Boolean).length) }; });
-    const qs = [...new Set(grams(question || ''))].filter(g => ix.df.has(g) && ix.df.get(g) < N * 0.2);
+    const qs = [...new Set(grams(question || ''))].filter(g => ix.df.has(g) && ix.df.get(g) <= Math.max(3, N * 0.2));
     return ix.chunks.map((c, i) => {
       let s = 0;
       for (const k of kws) if (k.hit[i]) s += 2 * k.w * k.hit[i] / (k.hit[i] + 1.2);
       for (const g of qs) { const t = ix.docs[i].get(g); if (t) s += 0.35 * idf(ix.df.get(g)) * t / (t + 1.2); }
       return { c, s };
-    }).filter(x => x.s > 0.8).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.c);
+    }).filter(x => x.s > (N < 40 ? 0 : 0.8)).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.c);
   }
-  const lectureSource = l => ({
-    id: l.id, ver: 1, type: '讲义', persona: 'lecture', body: l.text, loc: `第${'一二三四五六七八九十'[l.lecture - 1]}讲《${l.title}》${l.part || ''}`,
+  const corpusSource = l => ({
+    id: l.id, ver: 1, type: '素材', persona: 'content', body: l.text, loc: l.loc,
     warn: l.warn || '', uses: { internal: true, draft: true, public: true }, accounts: ['*'], key: '',
   });
+  // 把 Markdown 或纯文本切成可检索的片段。二级标题分篇，更低的标题分节。
+  // skip：标题或小标题含这些词的整节不收录。notes：[词, 提醒]，片段里出现这个词就带上提醒。
+  function splitCorpus(src, { prefix = 'S', skip = [], notes = [], max = 1100, start = 0 } = {}) {
+    const out = [], re = new RegExp(`[\\s\\S]{1,${max}}(?:[。？！；\\n]|$)|[\\s\\S]{1,${max}}`, 'g');
+    let top = '', mid = '', low = '', buf = [], sec = start, n = 0, used = false;
+    const flush = () => {
+      const lines = buf.map(x => x.trim()).filter(Boolean); buf = [];
+      const heads = [top, mid, low, ...lines.filter(x => /^\*\*.*\*\*$/.test(x))].join('|');
+      if (skip.some(w => w && heads.includes(w))) return;
+      const paras = lines.filter(x => !/^\*\*.*\*\*$/.test(x) && !/^(-{3,}|!\[)/.test(x));
+      let cur = '';
+      const push = () => {
+        if (cur.length < 30) { cur = ''; return; }
+        if (!used) { sec++; n = 0; used = true; } n++;
+        const o = { id: `${prefix}${sec}-${String(n).padStart(2, '0')}`, title: mid || top, part: low, loc: [top, mid, low].filter(Boolean).join(' / ') || '全文', text: cur };
+        const w = notes.filter(x => cur.includes(x[0])).map(x => x[1]); if (w.length) o.warn = [...new Set(w)].join('');
+        out.push(o); cur = '';
+      };
+      for (const p of paras) for (const x of p.length > max ? p.match(re) : [p]) { if (cur && cur.length + x.length > max) push(); cur += (cur ? '\n' : '') + x; }
+      push();
+    };
+    for (const line of String(src).replace(/^\ufeff/, '').split(/\r?\n/)) {
+      const m = line.match(/^(#{1,6})\s+(.+)/);
+      if (!m) { buf.push(line); continue; }
+      flush(); const t = m[2].replace(/[（）()]/g, '').trim(), k = m[1].length;
+      if (k <= 2) { top = t; mid = low = ''; used = false; } else if (k === 3) { mid = t; low = ''; } else low = t;
+    }
+    flush(); return out;
+  }
 
   // ---- 公开文案检查 ----
   // sources：这份草稿引用到的资料（含版本）；internal：不许公开的资料，用来查泄露。
-  function check(d, c, { sources = [], internal = [], parentText = '', now }) {
+  function check(d, c, { sources = [], internal = [], parentText = '', project: pj }) {
+    const P = project(pj), who = P.creator ? P.creator.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '|' : '';
     const out = [], add = (rule, msg, block = true) => out.push({ rule, name: RULES[rule], msg, block });
     const text = d.text || '', cited = d.cites.map(x => ({ x, s: sources.find(s => s.id === x.id && s.ver === x.ver) }));
     const ground = cited.filter(y => y.s).map(y => y.s.body + ' ' + (y.s.loc || '')).join('\n');
     const base = [ground, c.text, parentText, c.workTitle].join('\n');
     if (!text.trim()) { add('G01', '公开文案是空的'); return out; }
-    if (!text.startsWith(`【${LABEL[d.persona]}】`)) add('G05', `开头要写明身份：【${LABEL[d.persona]}】`);
+    if (!text.startsWith(`【${P.personas[d.persona].label}】`)) add('G05', `开头要写明身份：【${P.personas[d.persona].label}】`);
     for (const { x, s } of cited) {
       if (!s) add('G01', `引用的资料 ${x.id} 第 ${x.ver} 版现在不可用，请重新拟答或去掉这处引用`);
       else {
@@ -398,8 +450,8 @@
     if (bad.length) add('G01', `数字 ${bad.join('、')} 没有依据`);
     if (/〔[^〕]*〕|待补/.test(text)) add('G01', '文案里还有待补的内容');
     if (mask(text.replace(/^【[^】]+】/, '')).hit) add('G05', '文案里有联系方式');
-    if (/(加|留)(我|老师|我们|你)?(的|个|一下)?(微信|电话|手机号|vx)|扫码|二维码|https?:\/\/|私信(我|领取)|点(击)?链接/.test(text) && !/(不要|别|请勿|不能|无法)[^。！？]*(微信|电话|手机号|扫码|私信)/.test(text)) add('G08', '文案在引导联系方式、扫码或链接');
-    if (/我(是|就是)(梅|林)?老师|我是(讲者|本人)|作为(老师|讲者)[，,]?我|我(在|的)(课|讲座|视频)(上|里|中)|我(讲过|主张)/.test(text)) add('G05', '像是讲者本人在说话');
+    if (/(加|留)(我|我们|你|本人|助手)?(的|个|一下)?(微信|电话|手机号|vx)|扫码|二维码|https?:\/\/|私信(我|领取)|点(击)?链接/.test(text) && !/(不要|别|请勿|不能|无法)[^。！？]*(微信|电话|手机号|扫码|私信)/.test(text)) add('G08', '文案在引导联系方式、扫码或链接');
+    if (new RegExp(`我(是|就是)(${who}本人|主理人|作者|博主|主播|老师)|作为(主理人|作者|博主|主播|老师)[，,]?我|我(在|的)(课|讲座|视频|节目|文章)(上|里|中)|我(讲过|写过|主张)`).test(text)) add('G05', '像是主理人本人在说话');
     for (const k of internal) {
       const a = norm(k.body), b = norm(text);
       const w = Math.min(6, a.length);
@@ -407,22 +459,25 @@
     }
     for (const x of conflicts(d.sourcesSeen || sources)) {
       const t = nums(text).filter(n => x.tokens.includes(n));
-      if (t.length) add('G01', `${x.ids.join(' 与 ')} 说法冲突，${t.join('、')} 要先由知识确认人核定`);
+      if (t.length) add('G01', `${x.ids.join(' 与 ')} 说法冲突，${t.join('、')} 要先由资料确认的角色核定`);
     }
     if ((c.items || []).some(i => (i.flags || []).includes('crisis') && !END.includes(i.status))) add('G06', '留言涉及紧迫危机，先由真人处置，不能发常规回复');
-    if (/第[一二三四五六七八九十\d]+讲/.test(text) && !/第[一二三四五六七八九十\d]+讲/.test(c.text) && c.platform) add('G02', '视频按“第几集”编号，写“第几讲”容易让人弄混', false);
-    if (text.length > 100) add('G08', `共 ${text.length} 字，建议不超过 100 字`, false);
+    for (const w of P.warnWords) {
+      const re = new RegExp(String(w.word).split('*').map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.{1,4}?'));
+      if (w.word && re.test(text) && !re.test(c.text)) add('G08', w.msg || `本项目不建议写“${w.word}”`, false);
+    }
+    if (text.length > P.maxLen) add('G08', `共 ${text.length} 字，本项目建议不超过 ${P.maxLen} 字`, false);
     return out;
   }
   const blockers = list => list.filter(x => x.block);
 
-  // 为检查准备资料：知识库当前可用版本，加上引用到的讲稿片段
+  // 为检查准备资料：知识库当前可用版本，加上引用到的素材片段
   function checkEnv(d, c, ctx) {
     const all = usable(ctx.kb || [], c, ctx.now);
-    const lec = (ctx.settings && ctx.settings.lecturesOff) ? [] : d.cites.map(x => (ctx.lectures || {})[x.id]).filter(Boolean).map(lectureSource);
+    const lec = d.cites.map(x => (ctx.corpus || {})[x.id]).filter(Boolean).map(corpusSource);
     const internal = kbActive(ctx.kb || [], ctx.now).filter(k => !k.uses.public);
     const p = (ctx.comments || []).find(x => x.cid && x.cid === c.parent && acct(x) === acct(c) && x.work === c.work);
-    return { sources: all.concat(lec), internal, now: ctx.now, parentText: p ? p.text : '' };
+    return { sources: all.concat(lec), internal, project: ctx.project, parentText: p ? p.text : '' };
   }
 
   // ---- 留言上的操作 ----
@@ -437,7 +492,7 @@
       if (a.replied === '是') {
         if (!a.evidence) fail('请写明在哪里看到已有回复');
         c.state = '正常'; c.replied = '是'; c.why = '';
-        c.items = [{ id: uid('q'), quote: c.text, q: '原位置已有公开回复', intent: 'A', persona: 'staff', flags: [], status: '终止', final: '已有公开回复：' + a.evidence }];
+        c.items = [{ id: uid('q'), quote: c.text, q: '原位置已有公开回复', intent: 'A', persona: 'service', flags: [], status: '终止', final: '已有公开回复：' + a.evidence }];
         c.analyzed = true; log(c, ctx, '核对来源：已有公开回复，' + a.evidence); return c;
       }
       if (c.conflicts && c.conflicts.length) {
@@ -468,12 +523,12 @@
       log(c, ctx, `${a.by || '人工'}拆分为 ${c.items.length} 个问题`);
       const crisis = c.items.find(i => i.flags.includes('crisis'));
       if (crisis) {
-        openTask(c, ctx, { items: c.items.map(i => i.id), reason: 'G06 留言涉及紧迫危机，整条暂停常规回复', role: '专项负责人', next: '按已核准的流程优先处置', urgent: true });
+        openTask(c, ctx, { items: c.items.map(i => i.id), reason: 'G06 留言涉及紧迫危机，整条暂停常规回复', role: route(ctx, 'crisis'), next: '按已核准的流程优先处置', urgent: true });
         return c;
       }
       for (const i of c.items) {
         const f = ['human', 'attack', 'benefit', 'privacy', 'trade', 'impersonate', 'injection', 'newstance', 'context'].find(x => i.flags.includes(x));
-        if (i.suggest === 'human' || f) openTask(c, ctx, { items: [i.id], reason: (f ? FLAGS[f] + '：' : '') + (i.reason || i.q), role: TASK_ROLE[f || 'human'], urgent: f === 'attack' });
+        if (i.suggest === 'human' || f) openTask(c, ctx, { items: [i.id], reason: (f ? FLAGS[f] + '：' : '') + (i.reason || i.q), role: route(ctx, f || 'human'), urgent: f === 'attack' });
         else if (i.suggest === 'clarify') i.status = '待澄清';
         else if (i.suggest !== 'noreply') i.status = '待拟答';
       }
@@ -490,7 +545,7 @@
     addItem(c, a, ctx) {
       need(ctx, 'edit', acct(c)); live(c);
       if (!a.q) fail('请写明要回答的问题');
-      c.items.push({ id: uid('q'), quote: a.quote || c.text, q: mask(a.q).text, intent: a.intent || 'B', persona: a.persona || (a.intent === 'B' ? 'lecture' : 'staff'), flags: [], reason: '人工添加', status: '待拟答', suggest: '' });
+      c.items.push({ id: uid('q'), quote: a.quote || c.text, q: mask(a.q).text, intent: a.intent || 'B', persona: a.persona || (a.intent === 'B' ? 'content' : 'service'), flags: [], reason: '人工添加', status: '待拟答', suggest: '' });
       c.analyzed = true; voidDrafts(c, ctx, '增加了问题'); log(c, ctx, '增加问题：' + a.q); return c;
     },
 
@@ -512,7 +567,7 @@
         const i = c.items.find(x => x.id === g.id);
         if (!i || END.includes(i.status)) continue;
         i.gap = mask(g.gap || '').text;
-        if (g.status === 'human') openTask(c, ctx, { items: [i.id], reason: i.gap || '缺少可以公开的依据', role: TASK_ROLE[g.kind] || TASK_ROLE.gap });
+        if (g.status === 'human') openTask(c, ctx, { items: [i.id], reason: i.gap || '缺少可以公开的依据', role: route(ctx, g.kind || 'gap') });
         else if (g.status === 'clarify' && !taskFor(c, i.id)) i.status = '待澄清';
       }
       log(c, ctx, `${d.by === 'AI' ? 'AI 拟答' : '人工编辑'}，草稿第 ${d.n} 版`); return c;
@@ -601,16 +656,16 @@
       if (!a.place || !a.content || a.time == null) fail('要核对原位置、实际文字和发布时间后才能确认');
       if (a.time > ctx.now) fail('发布时间不能晚于现在');
       if (!d.ext.posted) d.ext.posted = d.text;
-      if (d.ext.diff && !can(ctx.user, 'review', acct(c), ctx.now)) throw new Denied('实际文字与批准稿不同，要由审核人核验');
+      if (d.ext.diff && !can(ctx.user, 'review', acct(c), ctx.now, ctx.project)) throw new Denied('实际文字与批准稿不同，要由审核人核验');
       Object.assign(d.ext, { status: '已核验', postedAt: a.time, verifiedBy: ctx.user.name, verifiedAt: ctx.now });
-      if (d.ext.diff && blockers(d.ext.checks || []).length) { const t = openTask(c, ctx, { kind: '更正', items: [], reason: '实际发出的文字有问题：' + blockers(d.ext.checks).map(x => x.msg).join('；'), role: '回复审核人' }); t.draft = d.n; }
+      if (d.ext.diff && blockers(d.ext.checks || []).length) { const t = openTask(c, ctx, { kind: '更正', items: [], reason: '实际发出的文字有问题：' + blockers(d.ext.checks).map(x => x.msg).join('；'), role: 'reviewer' }); t.draft = d.n; }
       d.cover.forEach(id => { const i = item(c, id); if (i.status === '待核验') { i.status = '已解答'; i.answeredBy = d.n; } });
       log(c, ctx, `核验第 ${d.n} 版已发布${d.ext.sim ? '（模拟）' : ''}`); return c;
     },
     markGone(c, a, ctx) {
       need(ctx, 'ext', acct(c)); if (!a.reason) fail('请写明怎样发现原评论已删除');
       c.gone = true; voidDrafts(c, ctx, '原评论已删除');
-      if (!c.items.length) c.items.push({ id: uid('q'), quote: c.text, q: '原评论已删除', intent: 'A', persona: 'staff', flags: [], status: '待判断' });
+      if (!c.items.length) c.items.push({ id: uid('q'), quote: c.text, q: '原评论已删除', intent: 'A', persona: 'service', flags: [], status: '待判断' });
       unsettled(c).forEach(i => { i.status = '终止'; i.final = '来源失效：' + a.reason; });
       openTasks(c).filter(t => t.kind === '答复').forEach(t => { t.status = 'done'; t.result = '来源失效'; t.doneAt = ctx.now; });
       log(c, ctx, '来源失效，停止回复：' + a.reason); return c;
@@ -626,7 +681,7 @@
       need(ctx, 'transfer', acct(c)); live(c);
       if (!a.reason) fail('请写明转交原因');
       const ids = a.items.filter(id => !END.includes(item(c, id).status));
-      if (!openTask(c, ctx, { items: ids, reason: a.reason, role: a.role || '人工经办人', due: a.due || null })) fail('这些问题已经有人工任务');
+      if (!openTask(c, ctx, { items: ids, reason: a.reason, role: a.role || route(ctx, 'human'), due: a.due || null })) fail('这些问题已经有人工任务');
       return c;
     },
     claim(c, a, ctx) {
@@ -636,13 +691,13 @@
     },
     assign(c, a, ctx) {
       need(ctx, 'assign', acct(c)); const t = task(c, a.t);
-      if (!can(a.to, 'task', acct(c), ctx.now)) fail('对方没有这个账号的经办权限');
+      if (!can(a.to, 'task', acct(c), ctx.now, ctx.project)) fail('对方没有这个账号的经办权限');
       t.owner = a.to.id; t.ownerName = a.to.name; t.handover = null; log(c, ctx, `指派任务给${a.to.name}`); return c;
     },
     setDue(c, a, ctx) { const t = mine(c, a, ctx); t.due = a.due; if (a.next != null) t.next = mask(a.next).text; log(c, ctx, '设置回查时间 ' + (fmt(a.due) || '无')); return c; },
     handover(c, a, ctx) {
       const t = mine(c, a, ctx);
-      if (!can(a.to, 'task', acct(c), ctx.now)) fail('对方没有这个账号的经办权限');
+      if (!can(a.to, 'task', acct(c), ctx.now, ctx.project)) fail('对方没有这个账号的经办权限');
       if (a.to.id === t.owner) fail('不能交给自己');
       t.handover = { to: a.to.id, toName: a.to.name, note: mask(a.note || '').text, at: ctx.now }; log(c, ctx, `发起交班给${a.to.name}，等对方确认`); return c;
     },
@@ -720,9 +775,9 @@
   const rate = (a, b) => b ? `${a}/${b}` : '暂无样本';
 
   const api = {
-    LABEL, INTENT, PLATFORMS, ROLES, PERMS, RULES, FLAGS, END, CSV_HEAD, TASK_ROLE, Denied, clone, uid, hash, acct, idOf, parseTime, fmt, mask, can, need, visible,
+    PERSONA, INTENT, PLATFORMS, ACTIONS, ROLES, ROUTES, PROJECT, project, label, roleName, RULES, FLAGS, END, CSV_HEAD, Denied, clone, uid, hash, acct, idOf, parseTime, fmt, mask, can, need, visible,
     parseCSV, planImport, status, openTasks, taskFor, unsettled, overdue, risky, currentDraft, rank, kbState, kbActive, usable, conflicts, kbOps, sweep,
-    norm, has, buildIndex, search, lectureSource, check, checkEnv, blockers, ops, apply, stats, rate,
+    norm, has, buildIndex, search, corpusSource, splitCorpus, check, checkEnv, blockers, ops, apply, stats, rate,
   };
   root.Core = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
