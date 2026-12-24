@@ -4,12 +4,15 @@
   'use strict';
   const C = root.Core || require('./core.js');
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const NAMES = ['comments', 'kb', 'settings', 'members', 'audit', 'aitests'];
+  const NAMES = ['comments', 'kb', 'settings', 'members', 'audit', 'aitests', 'corpus'];
+  // 路径：projects/<项目> 是项目配置；members/<项目>/list 是成员；work/<项目>/… 是日常数据。
+  // 前两处由数据库规则限制为网页所有者可写。演示项目的成员放在 work 下，任何人都能试着改。
+  const where = (pid, name) => name === 'projects' ? 'projects' : name === 'members' && pid !== 'demo' ? `members/${pid}/list` : `work/${pid}/${name}`;
 
   class Conflict extends Error { constructor() { super('这条内容刚被别人改过，已换成最新版本，请核对后再操作'); this.code = 'conflict'; } }
 
   function open(db, holder) {
-    const col = (env, name) => db.collection(`${env}_${name}`);
+    const col = (env, name) => db.collection(where(env, name));
     const chain = new Map(); // 同一文档一次只写一个
     const queue = (k, f) => { const p = (chain.get(k) || Promise.resolve()).catch(() => {}).then(f); chain.set(k, p); return p; };
     async function retry(f) { try { return await f(); } catch (e) { if (e && e.code === 'unavailable') { await sleep(400 + Math.random() * 600); return f(); } throw e; } }
@@ -17,7 +20,7 @@
     // fn 收到当前内容（没有则为 null），返回要保存的内容；返回 undefined 表示不写。
     // expect：调用方看到的版本号，不一致就拒绝，防止覆盖别人的修改。
     function mutate(env, name, id, expect, fn) {
-      const path = `${env}_${name}/${id}`;
+      const path = `${where(env, name)}/${id}`;
       return queue(path, async () => {
         const ref = col(env, name).doc(id);
         let got = null;
@@ -52,12 +55,14 @@
         s => cb(name, s.docs.map(d => d.data()).filter(x => x && x.v != null), s.metadata.fromCache), err));
       return () => offs.forEach(f => f());
     }
+    const remove = (env, name, id) => queue(`${where(env, name)}/${id}`, () => retry(() => col(env, name).doc(id).delete()));
+    const watchProjects = (cb, err) => col('', 'projects').onSnapshot(s => cb(s.docs.map(d => d.data()).filter(x => x && x.v != null), s.metadata.fromCache), err);
     async function clear(env, names) {
       for (const n of names) { const s = await col(env, n).limit(1000).get(); for (const d of s.docs) await retry(() => col(env, n).doc(d.id).delete()); }
     }
-    return { mutate, audit, watch, clear };
+    return { mutate, audit, watch, watchProjects, remove, clear };
   }
-  const api = { open, Conflict };
+  const api = { open, Conflict, NAMES };
   root.Store = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

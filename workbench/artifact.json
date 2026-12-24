@@ -5,7 +5,9 @@
     "rules": [
       { "path": "", "read": "interact", "write": "interact" },
       { "path": "live_members", "read": "interact", "write": "owner" },
-      { "path": "live_settings", "read": "interact", "write": "owner" }
+      { "path": "live_settings", "read": "interact", "write": "owner" },
+      { "path": "projects", "read": "interact", "write": "owner" },
+      { "path": "members", "read": "interact", "write": "owner" }
     ]
   }
 }

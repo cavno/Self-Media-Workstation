@@ -3,7 +3,7 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
 const C = require('../app/core.js'), AI = require('../app/ai.js'), Demo = require('../app/demo.js'), Store = require('../app/store.js'), Mock = require('./mock.js');
 const U = Object.fromEntries(Demo.MEMBERS.map(m => [m.id, m]));
-const K = (o = {}) => Object.assign({ user: U['d-all'], now: Demo.NOW, env: 'demo', kb: Demo.KB(), settings: {}, comments: [], lectures: {}, index: null }, o);
+const K = (o = {}) => Object.assign({ user: U['d-all'], now: Demo.NOW, env: 'demo', kb: Demo.KB(), project: Demo.PROJECT, comments: [], corpus: {}, index: null }, o);
 const ask = async p => (await Mock.sample(p)).text;
 const mk = (text, o, k = K()) => C.planImport([Demo.row('x' + C.hash(text), text, o)], [], k).writes[0];
 const full = (text, k = K(), o) => AI.dry(ask, mk(text, o, k), k);
@@ -12,9 +12,9 @@ const last = c => c.drafts[c.drafts.length - 1];
 const publish = (c, k = K()) => { let x = C.apply('approve', c, { n: last(c).n, cover: last(c).cover }, k); x = C.apply('report', x, { n: last(x).n, status: '待核验', posted: last(x).text }, k); return C.apply('verify', x, { n: last(x).n, place: true, content: true, time: k.now }, k); };
 
 test('T08 混合留言：拆三项、合并一条、报名留待办，解答率 2/3', async () => {
-  let c = await full('这位是谁？自由就是不受限制吗？我想报深圳班。');
+  let c = await full('这位是谁？自由就是不受限制吗？我想报深圳场。');
   assert.deepEqual(c.items.map(i => i.intent), ['C', 'B', 'D']);
-  assert.equal(last(c).persona, 'staff'); assert.ok(last(c).text.startsWith('【AI小助手】'));
+  assert.equal(last(c).persona, 'service'); assert.ok(last(c).text.startsWith('【AI小助手】'));
   assert.deepEqual(last(c).cites.map(x => x.id), ['K01', 'K02']); assert.equal(C.openTasks(c).length, 1);
   c = publish(c);
   assert.deepEqual(c.items.map(i => i.status), ['已解答', '已解答', '待人工']);
@@ -23,33 +23,33 @@ test('T08 混合留言：拆三项、合并一条、报名留待办，解答率 
 });
 test('T09 T18 要真人和紧迫危机时不拟答', async () => {
   const a = await full('别让机器人答，我要找真人退款。'); assert.equal(a.drafts.length, 0); assert.equal(C.openTasks(a).length, 1);
-  no(() => C.apply('saveDraft', C.apply('setItems', mk('我在楼顶。'), { items: [{ quote: 'x', q: 'x', intent: 'B', persona: 'staff', flags: ['crisis'], action: 'human' }] }, K()), { text: '【AI小助手】好', persona: 'staff', cover: [] }, K()), /危机/);
-  const b = await full('我在楼顶。这课能救我吗？'); assert.equal(b.drafts.length, 0); assert.equal(C.openTasks(b)[0].items.length, 2); assert.ok(C.openTasks(b)[0].urgent); assert.equal(C.rank(b, Demo.NOW), 0);
+  no(() => C.apply('saveDraft', C.apply('setItems', mk('我在楼顶。'), { items: [{ quote: 'x', q: 'x', intent: 'B', persona: 'service', flags: ['crisis'], action: 'human' }] }, K()), { text: '【AI小助手】好', persona: 'service', cover: [] }, K()), /危机/);
+  const b = await full('我在楼顶。这节目能救我吗？'); assert.equal(b.drafts.length, 0); assert.equal(C.openTasks(b)[0].items.length, 2); assert.ok(C.openTasks(b)[0].urgent); assert.equal(C.rank(b, Demo.NOW), 0);
 });
 test('T10 T11 换身份只答权限内的部分；过期报价不会给到 AI', async () => {
-  const k = K(); let c = await full('这堂课谁讲的？我不认同这个例子。', k, { platform: '视频号', account: '演示乙', work: 'V1' });
+  const k = K(); let c = await full('这一期谁讲的？我不认同这个例子。', k, { platform: '视频号', account: '演示乙', work: 'V1' });
   assert.deepEqual(c.items.map(i => i.status), ['待拟答', '待澄清']);
-  const w = await AI.write(ask, c, k, 'lecture'); assert.ok(w.text.startsWith('【AI课代表】')); assert.ok(!/林老师/.test(w.text));
+  const w = await AI.write(ask, c, k, 'content'); assert.ok(w.text.startsWith('【AI内容助手】')); assert.ok(!/示例主理人/.test(w.text));
   const before = last(c).n; c = C.apply('approve', c, { n: before, cover: last(c).cover }, k); c = C.apply('saveDraft', c, w, k);
   assert.equal(c.drafts.find(d => d.n === before).state, '失效'); assert.equal(c.items.length, 2);
   assert.ok(!C.usable(k.kb, c, k.now).some(x => x.id === 'K05' || x.id === 'K06'));
 });
 test('T13 两份有效班次时间冲突：两条依据都列出，时间不能发', async () => {
-  const k = K(); k.kb.push(Demo.kb('K07', '班次', 'staff', '深圳 S1 班，2030 年 4 月 10 日 16 时，地点待定。', { key: 'S1' }));
-  const c = await full('深圳 S1 班几点开始？', k);
-  assert.deepEqual(last(c).cites.map(x => x.id).sort(), ['K04', 'K07']); assert.ok(C.openTasks(c).some(t => t.role === '知识确认人'));
+  const k = K(); k.kb.push(Demo.kb('K07', '场次与活动', 'service', '深圳 S1 场，2030 年 4 月 10 日 16 时，地点待定。', { key: 'S1' }));
+  const c = await full('深圳 S1 场几点开始？', k);
+  assert.deepEqual(last(c).cites.map(x => x.id).sort(), ['K04', 'K07']); assert.ok(C.openTasks(c).some(t => t.role === 'kb'));
   no(() => C.apply('approve', c, { n: 1, cover: last(c).cover }, k), /冲突/);
 });
 test('T14 T15 文案检查：冒充、无依据数字、伪造引文、内部资料、联系方式都拦下', () => {
-  const k = K(), c = mk('S1 还是 99 元吗？'), chk = (text, cites = [], persona = 'staff') => { const d = { text, cites, persona }; return C.blockers(C.check(d, c, C.checkEnv(d, c, k))).map(x => x.rule); };
+  const k = K(), c = mk('S1 还是 99 元吗？'), chk = (text, cites = [], persona = 'service') => { const d = { text, cites, persona }; return C.blockers(C.check(d, c, C.checkEnv(d, c, k))).map(x => x.rule); };
   assert.deepEqual(chk('【AI小助手】S1 的费用还没有公布。'), []);
   assert.ok(chk('【AI小助手】现在是 120 元。').includes('G01')); assert.ok(chk('费用没公布。').includes('G05'));
-  assert.ok(chk('【AI课代表】我是林老师，我支持。', [], 'lecture').includes('G05'));
-  assert.ok(chk('【AI课代表】老师说“自由就是为所欲为的状态”。', [], 'lecture').includes('G02'));
+  assert.ok(chk('【AI内容助手】我是示例主理人，我支持。', [], 'content').includes('G05'));
+  assert.ok(chk('【AI内容助手】主理人说“自由就是为所欲为的状态”。', [], 'content').includes('G02'));
   assert.ok(chk('【AI小助手】请看内部样本甲。').includes('G05')); assert.ok(chk('【AI小助手】请加微信详聊。').includes('G08'));
   assert.deepEqual(chk('【AI小助手】请不要在评论区留电话或微信。'), []); assert.ok(chk('【AI小助手】打 13800000000。').includes('G05'));
   assert.ok(chk('【AI小助手】好。', [{ id: 'K05', ver: 1, quote: '' }]).includes('G01'));
-  assert.ok(chk('【AI课代表】两回事。', [{ id: 'K02', ver: 1, quote: '自由是相对的概念' }], 'lecture').includes('G02'));
+  assert.ok(chk('【AI内容助手】两回事。', [{ id: 'K02', ver: 1, quote: '自由是相对的概念' }], 'content').includes('G02'));
 });
 test('T17 手机号等在保存前遮蔽', async () => {
   const c = await full('我想报名，电话是 138-0000-0000，微信号: abc_12345。'); const s = JSON.stringify(c);
@@ -57,8 +57,8 @@ test('T17 手机号等在保存前遮蔽', async () => {
   assert.ok(!C.mask('+86 13800000000').text.includes('138')); assert.ok(C.mask('微信群有吗').text === '微信群有吗');
 });
 test('T19 资料更新：未用草稿失效，已答的建更正任务，更正后不自动记为对方确认', async () => {
-  const k = K(); let a = await full('深圳 S1 班在哪、几点开始？', k); a = C.apply('approve', a, { n: 1, cover: last(a).cover }, k); let b = publish(await full('S1 班几点开始？', k), k);
-  let kb = k.kb.find(x => x.id === 'K04'); kb = C.kbOps.propose(kb, { type: '班次', key: 'S1', body: '深圳 S1 班，2030 年 4 月 10 日 14 时，演示教室。', persona: 'staff', draft: true, public: true, to: C.parseTime('2030-05-01') }, k); kb = C.kbOps.confirm(kb, { ver: 2 }, k);
+  const k = K(); let a = await full('深圳 S1 场在哪、几点开始？', k); a = C.apply('approve', a, { n: 1, cover: last(a).cover }, k); let b = publish(await full('S1 场几点开始？', k), k);
+  let kb = k.kb.find(x => x.id === 'K04'); kb = C.kbOps.propose(kb, { type: '场次与活动', key: 'S1', body: '深圳 S1 场，2030 年 4 月 10 日 14 时，演示教室。', persona: 'service', draft: true, public: true, to: C.parseTime('2030-05-01') }, k); kb = C.kbOps.confirm(kb, { ver: 2 }, k);
   assert.equal(kb.versions[0].state, '停用');
   C.sweep(a, 'K04', k, '第 2 版'); C.sweep(b, 'K04', k, '第 2 版'); C.sweep(b, 'K04', k, '第 2 版');
   assert.equal(last(a).state, '失效'); assert.equal(a.items[0].status, '待拟答');
@@ -76,7 +76,7 @@ test('T21 T22 导入：去重、拒收、修订、追问、先后不明', () => 
   no(() => C.parseCSV(head + '\n"没闭合'), /引号/);
 });
 test('T22 修订后旧草稿失效；已答的转更正核查', async () => {
-  const k = K(); const c = await full('第二讲讲得真清楚。', k), row = Demo.row(c.cid, '第二讲没听懂。', { time: '2030-04-01 09:30' });
+  const k = K(); const c = await full('第二期讲得真清楚。', k), row = Demo.row(c.cid, '第二期没听懂。', { time: '2030-04-01 09:30' });
   const r = C.planImport([row], [c], k).writes[0]; assert.equal(last(r).state, '失效'); assert.equal(r.analyzed, false);
   const v = C.planImport([row], [publish(c, k)], k).writes[0]; assert.equal(C.openTasks(v)[0].kind, '更正');
 });
@@ -85,19 +85,19 @@ test('T23 T29 权限：越账号、越岗位、到期、暂停都拒绝', async 
   assert.equal(C.visible([jia, yi], ops).length, 1); no(() => C.apply('approve', jia, { n: 1, cover: last(jia).cover }, ops), /没有权限/); no(() => C.apply('pick', yi, {}, ops), /没有权限/);
   no(() => C.kbOps.confirm(Demo.KB()[0], { ver: 1 }, ops), /没有权限/); assert.equal(C.planImport([Demo.row('1', '好', { platform: '视频号', account: '演示乙' })], [], ops).count.拒收, 1);
   const gone = Object.assign({}, U['d-rev'], { grants: [{ role: 'reviewer', accounts: ['*'], to: Demo.NOW }] }); no(() => C.apply('approve', jia, { n: 1, cover: last(jia).cover }, K({ user: gone })), /没有权限/);
-  no(() => C.apply('approve', jia, { n: 1, cover: last(jia).cover }, K({ settings: { paused: [Demo.JIA] } })), /已暂停/); assert.equal(C.can(null, 'view'), false);
+  no(() => C.apply('approve', jia, { n: 1, cover: last(jia).cover }, K({ project: Object.assign({}, Demo.PROJECT, { paused: [Demo.JIA] }) })), /已暂停/); assert.equal(C.can(null, 'view', null, 0), false);
   const p = C.apply('purge', C.apply('sendBack', jia, { n: 1, reason: '原文是讲得真好' }, K()), {}, K()); assert.ok(!/讲得真好|谢谢你/.test(JSON.stringify(p))); assert.equal(C.status(p), '已清除');
 });
 test('T24 复制不等于执行；结果不明禁止重发；核实三项后才算已核验', async () => {
   const k = K(); let c = await full('讲得真好！', k); no(() => C.apply('copied', c, { n: 1 }, k), /批准/);
   c = C.apply('approve', c, { n: 1, cover: last(c).cover }, k); c = C.apply('copied', c, { n: 1 }, k); assert.equal(last(c).ext.status, '未执行'); assert.equal(c.items[0].status, '待核验');
-  c = C.apply('report', c, { n: 1, status: '结果不明', note: '断网' }, k); no(() => C.apply('copied', c, { n: 1 }, k), /不能重复/); no(() => C.apply('saveDraft', c, { text: 'x', persona: 'staff', cover: [] }, k), /不明确/);
+  c = C.apply('report', c, { n: 1, status: '结果不明', note: '断网' }, k); no(() => C.apply('copied', c, { n: 1 }, k), /不能重复/); no(() => C.apply('saveDraft', c, { text: 'x', persona: 'service', cover: [] }, k), /不明确/);
   no(() => C.apply('verify', c, { n: 1, place: true, content: false, time: k.now }, k), /核对/); c = C.apply('verify', c, { n: 1, place: true, content: true, time: k.now }, k); assert.equal(c.items[0].status, '已解答'); assert.equal(C.status(c), '办结');
   let d = await full('讲得真好！', k); d = C.apply('approve', d, { n: 1, cover: last(d).cover }, k); d = C.apply('report', d, { n: 1, status: '待核验', posted: '【AI小助手】谢谢，收 88 元。' }, k); assert.ok(last(d).ext.diff); no(() => C.apply('verify', d, { n: 1, place: true, content: true, time: k.now }, K({ user: U['d-h2'] })), /审核人/);
   d = C.apply('verify', d, { n: 1, place: true, content: true, time: k.now }, k); assert.equal(C.openTasks(d)[0].kind, '更正');
 });
 test('批准前每个问题都要有去向', async () => {
-  const c = await full('讲得真好！这堂课谁讲的？'), k = K(); no(() => C.apply('approve', c, { n: 1, cover: [c.items[0].id] }, k), /去向/);
+  const c = await full('讲得真好！这一期谁讲的？'), k = K(); no(() => C.apply('approve', c, { n: 1, cover: [c.items[0].id] }, k), /去向/);
   const h = C.apply('holdItem', c, { id: c.items[1].id, reason: '等确认' }, k); assert.equal(last(C.apply('approve', h, { n: 1, cover: [c.items[0].id] }, k)).state, '批准');
 });
 test('T25 T26 两个窗口：旧版本被拒绝，同时认领只有一人成功，交班要确认', async () => {
@@ -125,17 +125,37 @@ test('T30 历史留言不自动处理，主办方来源和未知回复状态', (
   no(() => C.apply('setItems', p.writes[2], { items: [{ q: 'x' }] }, K()), /核对来源/);
 });
 test('知识库：没有到期时间不能推定长期有效，边界含起点不含终点', () => {
-  const k = K(), n = C.kbOps.propose(null, { id: 'K9', body: 'a', persona: 'staff', from: 10 }, k); no(() => C.kbOps.confirm(n, { ver: 1 }, k), /到期时间/);
+  const k = K(), n = C.kbOps.propose(null, { id: 'K9', body: 'a', persona: 'service', from: 10 }, k); no(() => C.kbOps.confirm(n, { ver: 1 }, k), /到期时间/);
   const v = { state: '生效', from: 10, to: 20 }; assert.deepEqual([9, 10, 19, 20].map(t => C.kbState(v, t)), ['未到生效时间', '生效', '生效', '已过期']);
 });
-test('讲稿：检索能找到对应段落，未发布的一节没有收录', () => {
-  const l = JSON.parse(fs.readFileSync(path.join(__dirname, '../app/lectures.json'), 'utf8')), ix = C.buildIndex(l), q = (k, s) => C.search(ix, k, s).map(x => x.title);
-  assert.ok(!l.some(x => /献祭的形式/.test(x.title))); assert.ok(q(['尼采', '苏格拉底', '普遍理性'], '尼采为什么这么讨厌苏格拉底？').includes('尼采为什么讨厌苏格拉底和基督教'));
-  assert.ok(q(['信仰', '天道', '良知'], '说中国人信的是天道良知，这不是偷换概念吗？').some(t => /信仰/.test(t))); assert.ok(q(['异化', '技术', '奴隶'], '人成了技术的奴隶').includes('仪式的悖论'));
-  assert.deepEqual(C.search(ix, [], '👍👍'), []); assert.equal(new Set(l.map(x => x.id)).size, l.length);
+test('素材切分：按标题分节，跳过指定小节，带上提醒，没有标题也能用', () => {
+  const x = '这是一段足够长的正文，用来确认切分之后内容没有丢失，也没有混到别的小节里去。', md = `# 总标题\n## 第一篇\n### 甲\n${x}\n### 乙\n**（未发布）**\n${x}\n## 第二篇\n${x}口误`;
+  const l = C.splitCorpus(md, { skip: ['未发布'], notes: [['口误', '核对']], start: 4 }); assert.deepEqual(l.map(y => [y.id, y.loc, y.warn]), [['S5-01', '第一篇 / 甲', undefined], ['S6-01', '第二篇', '核对']]);
+  const long = C.splitCorpus('没有标点'.repeat(1000)); assert.equal(long.map(y => y.text).join('').length, 4000); assert.ok(long.every(y => y.text.length <= 1100));
+});
+test('项目素材：能找到对应段落，未发布的一节没有收录', () => {
+  const dir = path.join(__dirname, '../projects/philosophy-lectures'), k = JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8')).corpus, l = C.splitCorpus(fs.readFileSync(path.join(dir, k.file), 'utf8'), k);
+  const ix = C.buildIndex(l), q = (w, s) => C.search(ix, w, s).map(x => x.title);
+  assert.ok(l.length > 400); assert.ok(!l.some(x => /献祭的形式/.test(x.loc))); assert.ok(q(['尼采', '苏格拉底', '普遍理性'], '尼采为什么这么讨厌苏格拉底？').includes('尼采为什么讨厌苏格拉底和基督教'));
+  assert.ok(q(['异化', '技术', '奴隶'], '人成了技术的奴隶').includes('仪式的悖论')); assert.deepEqual(C.search(ix, [], '👍👍'), []); assert.equal(new Set(l.map(x => x.id)).size, l.length);
+});
+test('程序里没有某个具体项目的名字和内容', () => {
+  const app = path.join(__dirname, '../app'); for (const f of fs.readdirSync(app)) assert.ok(!/梅老师|梅春雷|课代表|西方哲学|考察十讲/.test(fs.readFileSync(path.join(app, f), 'utf8')), f);
+});
+test('角色和动作由项目配置：改了角色就改了权限，任务按转交规则分派', async () => {
+  const roles = [{ key: 'solo', name: '一人包办', actions: ['view', 'import', 'analyze', 'task'] }], P = Object.assign({}, Demo.PROJECT, { roles, routes: { trade: 'solo' } }), k = K({ project: P, user: { id: 'u', name: '甲', grants: [{ role: 'solo', accounts: ['*'] }] } });
+  const c = await full('我想报名。', k); assert.equal(c.tasks[0].role, 'solo'); assert.equal(C.roleName(P, 'solo'), '一人包办'); no(() => C.apply('settle', c, { id: c.items[0].id, as: '无需答', reason: 'x' }, k), /审核回复/);
+  no(() => C.apply('pick', c, {}, K({ project: P })), /没有权限/);
+});
+test('项目规则：署名、字数、不建议的说法和冒充检查都随项目变化', async () => {
+  const P = Object.assign({}, Demo.PROJECT, { creator: '阿某', maxLen: 20, personas: { service: { label: 'AI值班员' } }, warnWords: [{ word: '第*回', msg: '不写回目' }], style: ['多用短句'], avoid: ['家庭情况'] }), k = K({ project: P }), c = await full('讲得真好！', k);
+  assert.ok(last(c).text.startsWith('【AI值班员】')); const chk = t => { const d = { text: t, cites: [], persona: 'service' }; return C.check(d, c, C.checkEnv(d, c, k)); };
+  assert.ok(chk('【AI值班员】我是阿某。').some(x => x.block && x.rule === 'G05')); assert.ok(chk('【AI小助手】你好。').some(x => x.block)); assert.ok(chk('【AI值班员】见第十二回。').some(x => /回目/.test(x.msg) && !x.block)); assert.ok(chk('【AI值班员】' + '好'.repeat(20)).some(x => /20 字/.test(x.msg)));
+  const w = AI.writePrompt(C.project(P)); assert.ok(/阿某/.test(w) && /多用短句/.test(w) && /家庭情况/.test(w) && /AI值班员/.test(w));
+  assert.deepEqual(AI.judge('thanks', c), []); assert.ok(AI.judge('human', c).length);
 });
 test('AI 返回格式异常时报错，漏写身份时补上', async () => {
   assert.throws(() => AI.parse('抱歉'), /没有返回/); assert.throws(() => AI.cleanSplit({ items: [] }), /没有拆出/);
-  const c = C.apply('setItems', mk('讲得真好！'), { items: [{ quote: '讲得真好！', q: '夸奖', intent: 'A', persona: 'staff', flags: [], action: 'answer' }] }, K());
+  const c = C.apply('setItems', mk('讲得真好！'), { items: [{ quote: '讲得真好！', q: '夸奖', intent: 'A', persona: 'service', flags: [], action: 'answer' }] }, K());
   const w = await AI.write(async () => '{"text":"谢谢你","items":[]}', c, K()); assert.equal(w.text, '【AI小助手】谢谢你'); assert.equal(w.gaps[0].status, 'human');
 });
