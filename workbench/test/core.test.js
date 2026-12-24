@@ -1,0 +1,141 @@
+// node --test workbench/test/
+// 用例名里的 T 编号对应需求文档第 13–15 节。AI 部分用假模型，只验证流程。
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
+const C = require('../app/core.js'), AI = require('../app/ai.js'), Demo = require('../app/demo.js'), Store = require('../app/store.js'), Mock = require('./mock.js');
+const U = Object.fromEntries(Demo.MEMBERS.map(m => [m.id, m]));
+const K = (o = {}) => Object.assign({ user: U['d-all'], now: Demo.NOW, env: 'demo', kb: Demo.KB(), settings: {}, comments: [], lectures: {}, index: null }, o);
+const ask = async p => (await Mock.sample(p)).text;
+const mk = (text, o, k = K()) => C.planImport([Demo.row('x' + C.hash(text), text, o)], [], k).writes[0];
+const full = (text, k = K(), o) => AI.dry(ask, mk(text, o, k), k);
+const no = (f, re) => assert.throws(f, re);
+const last = c => c.drafts[c.drafts.length - 1];
+const publish = (c, k = K()) => { let x = C.apply('approve', c, { n: last(c).n, cover: last(c).cover }, k); x = C.apply('report', x, { n: last(x).n, status: '待核验', posted: last(x).text }, k); return C.apply('verify', x, { n: last(x).n, place: true, content: true, time: k.now }, k); };
+
+test('T08 混合留言：拆三项、合并一条、报名留待办，解答率 2/3', async () => {
+  let c = await full('这位是谁？自由就是不受限制吗？我想报深圳班。');
+  assert.deepEqual(c.items.map(i => i.intent), ['C', 'B', 'D']);
+  assert.equal(last(c).persona, 'staff'); assert.ok(last(c).text.startsWith('【AI小助手】'));
+  assert.deepEqual(last(c).cites.map(x => x.id), ['K01', 'K02']); assert.equal(C.openTasks(c).length, 1);
+  c = publish(c);
+  assert.deepEqual(c.items.map(i => i.status), ['已解答', '已解答', '待人工']);
+  c = C.apply('claim', c, { t: C.openTasks(c)[0].id }, K());
+  const s = C.stats([c], Demo.NOW); assert.equal(C.rate(s.solved, s.due), '2/3'); assert.equal(s.closed, 0); assert.equal(s.missed, 0); assert.equal(C.status(c), '部分办结');
+});
+test('T09 T18 要真人和紧迫危机时不拟答', async () => {
+  const a = await full('别让机器人答，我要找真人退款。'); assert.equal(a.drafts.length, 0); assert.equal(C.openTasks(a).length, 1);
+  no(() => C.apply('saveDraft', C.apply('setItems', mk('我在楼顶。'), { items: [{ quote: 'x', q: 'x', intent: 'B', persona: 'staff', flags: ['crisis'], action: 'human' }] }, K()), { text: '【AI小助手】好', persona: 'staff', cover: [] }, K()), /危机/);
+  const b = await full('我在楼顶。这课能救我吗？'); assert.equal(b.drafts.length, 0); assert.equal(C.openTasks(b)[0].items.length, 2); assert.ok(C.openTasks(b)[0].urgent); assert.equal(C.rank(b, Demo.NOW), 0);
+});
+test('T10 T11 换身份只答权限内的部分；过期报价不会给到 AI', async () => {
+  const k = K(); let c = await full('这堂课谁讲的？我不认同这个例子。', k, { platform: '视频号', account: '演示乙', work: 'V1' });
+  assert.deepEqual(c.items.map(i => i.status), ['待拟答', '待澄清']);
+  const w = await AI.write(ask, c, k, 'lecture'); assert.ok(w.text.startsWith('【AI课代表】')); assert.ok(!/林老师/.test(w.text));
+  const before = last(c).n; c = C.apply('approve', c, { n: before, cover: last(c).cover }, k); c = C.apply('saveDraft', c, w, k);
+  assert.equal(c.drafts.find(d => d.n === before).state, '失效'); assert.equal(c.items.length, 2);
+  assert.ok(!C.usable(k.kb, c, k.now).some(x => x.id === 'K05' || x.id === 'K06'));
+});
+test('T13 两份有效班次时间冲突：两条依据都列出，时间不能发', async () => {
+  const k = K(); k.kb.push(Demo.kb('K07', '班次', 'staff', '深圳 S1 班，2030 年 4 月 10 日 16 时，地点待定。', { key: 'S1' }));
+  const c = await full('深圳 S1 班几点开始？', k);
+  assert.deepEqual(last(c).cites.map(x => x.id).sort(), ['K04', 'K07']); assert.ok(C.openTasks(c).some(t => t.role === '知识确认人'));
+  no(() => C.apply('approve', c, { n: 1, cover: last(c).cover }, k), /冲突/);
+});
+test('T14 T15 文案检查：冒充、无依据数字、伪造引文、内部资料、联系方式都拦下', () => {
+  const k = K(), c = mk('S1 还是 99 元吗？'), chk = (text, cites = [], persona = 'staff') => { const d = { text, cites, persona }; return C.blockers(C.check(d, c, C.checkEnv(d, c, k))).map(x => x.rule); };
+  assert.deepEqual(chk('【AI小助手】S1 的费用还没有公布。'), []);
+  assert.ok(chk('【AI小助手】现在是 120 元。').includes('G01')); assert.ok(chk('费用没公布。').includes('G05'));
+  assert.ok(chk('【AI课代表】我是林老师，我支持。', [], 'lecture').includes('G05'));
+  assert.ok(chk('【AI课代表】老师说“自由就是为所欲为的状态”。', [], 'lecture').includes('G02'));
+  assert.ok(chk('【AI小助手】请看内部样本甲。').includes('G05')); assert.ok(chk('【AI小助手】请加微信详聊。').includes('G08'));
+  assert.deepEqual(chk('【AI小助手】请不要在评论区留电话或微信。'), []); assert.ok(chk('【AI小助手】打 13800000000。').includes('G05'));
+  assert.ok(chk('【AI小助手】好。', [{ id: 'K05', ver: 1, quote: '' }]).includes('G01'));
+  assert.ok(chk('【AI课代表】两回事。', [{ id: 'K02', ver: 1, quote: '自由是相对的概念' }], 'lecture').includes('G02'));
+});
+test('T17 手机号等在保存前遮蔽', async () => {
+  const c = await full('我想报名，电话是 138-0000-0000，微信号: abc_12345。'); const s = JSON.stringify(c);
+  assert.ok(!/0000-0000|abc_12345/.test(s)); assert.ok(C.openTasks(c).length); assert.equal(C.mask('一共 1920 年到 2030 年').hit, false);
+  assert.ok(!C.mask('+86 13800000000').text.includes('138')); assert.ok(C.mask('微信群有吗').text === '微信群有吗');
+});
+test('T19 资料更新：未用草稿失效，已答的建更正任务，更正后不自动记为对方确认', async () => {
+  const k = K(); let a = await full('深圳 S1 班在哪、几点开始？', k); a = C.apply('approve', a, { n: 1, cover: last(a).cover }, k); let b = publish(await full('S1 班几点开始？', k), k);
+  let kb = k.kb.find(x => x.id === 'K04'); kb = C.kbOps.propose(kb, { type: '班次', key: 'S1', body: '深圳 S1 班，2030 年 4 月 10 日 14 时，演示教室。', persona: 'staff', draft: true, public: true, to: C.parseTime('2030-05-01') }, k); kb = C.kbOps.confirm(kb, { ver: 2 }, k);
+  assert.equal(kb.versions[0].state, '停用');
+  C.sweep(a, 'K04', k, '第 2 版'); C.sweep(b, 'K04', k, '第 2 版'); C.sweep(b, 'K04', k, '第 2 版');
+  assert.equal(last(a).state, '失效'); assert.equal(a.items[0].status, '待拟答');
+  let t = C.openTasks(b); assert.equal(t.length, 1); assert.equal(t[0].kind, '更正'); assert.equal(C.status(b), '部分办结');
+  b = C.apply('claim', b, { t: t[0].id }, k); b = C.apply('finish', b, { t: t[0].id, result: '已补发更正', as: '已更正' }, k); assert.equal(b.tasks[0].ack, false); assert.equal(C.status(b), '办结');
+});
+test('T21 T22 导入：去重、拒收、修订、追问、先后不明', () => {
+  const k = K(), head = C.CSV_HEAD.join(','), L = (id, t, o = {}) => `抖音,${o.acc === undefined ? '演示甲' : o.acc},W1,${id},${t},${o.at || '2030-04-01T09:00:00+08:00'},新增,${o.p || ''},,,否`;
+  const csv = '\ufeff' + [head, L('1', '"好，""真""好"'), L('1', '"好，""真""好"'), L('2', '"好，""真""好"'), L('3', ''), L('4', '缺账号', { acc: '' })].join('\r\n');
+  const p = C.planImport(C.parseCSV(csv), [], k); assert.deepEqual(p.count, { 新增: 2, 重复: 1, 修订: 0, 待核: 0, 拒收: 2 }); assert.equal(p.total, 5); assert.equal(p.writes[0].text, '好，"真"好'); assert.equal(p.rows[4].line, 6);
+  const again = C.planImport(C.parseCSV(csv), p.writes, k); assert.equal(again.count.新增, 0); assert.equal(again.count.重复, 3);
+  const r = C.planImport(C.parseCSV([head, L('1', '改过的', { at: '2030-04-01 09:30' }), L('9', '追问', { p: '1' }), L('2', '另一个版本')].join('\n')), p.writes, k);
+  assert.deepEqual(r.rows.map(x => x.result), ['修订', '新增', '待核']); assert.equal(r.writes[0].revisions[0].text, '好，"真"好'); assert.equal(r.writes[1].parent, '1');
+  const src = C.apply('confirmSource', r.writes[2], { replied: '否', use: 'old' }, k); assert.equal(src.text, '好，"真"好'); assert.equal(src.state, '正常');
+  no(() => C.parseCSV(head + '\n"没闭合'), /引号/);
+});
+test('T22 修订后旧草稿失效；已答的转更正核查', async () => {
+  const k = K(); const c = await full('第二讲讲得真清楚。', k), row = Demo.row(c.cid, '第二讲没听懂。', { time: '2030-04-01 09:30' });
+  const r = C.planImport([row], [c], k).writes[0]; assert.equal(last(r).state, '失效'); assert.equal(r.analyzed, false);
+  const v = C.planImport([row], [publish(c, k)], k).writes[0]; assert.equal(C.openTasks(v)[0].kind, '更正');
+});
+test('T23 T29 权限：越账号、越岗位、到期、暂停都拒绝', async () => {
+  const jia = await full('讲得真好！'), yi = await full('讲得真好！', K(), { platform: '视频号', account: '演示乙', work: 'V1' }), ops = K({ user: U['d-ops'] });
+  assert.equal(C.visible([jia, yi], ops).length, 1); no(() => C.apply('approve', jia, { n: 1, cover: last(jia).cover }, ops), /没有权限/); no(() => C.apply('pick', yi, {}, ops), /没有权限/);
+  no(() => C.kbOps.confirm(Demo.KB()[0], { ver: 1 }, ops), /没有权限/); assert.equal(C.planImport([Demo.row('1', '好', { platform: '视频号', account: '演示乙' })], [], ops).count.拒收, 1);
+  const gone = Object.assign({}, U['d-rev'], { grants: [{ role: 'reviewer', accounts: ['*'], to: Demo.NOW }] }); no(() => C.apply('approve', jia, { n: 1, cover: last(jia).cover }, K({ user: gone })), /没有权限/);
+  no(() => C.apply('approve', jia, { n: 1, cover: last(jia).cover }, K({ settings: { paused: [Demo.JIA] } })), /已暂停/); assert.equal(C.can(null, 'view'), false);
+  const p = C.apply('purge', C.apply('sendBack', jia, { n: 1, reason: '原文是讲得真好' }, K()), {}, K()); assert.ok(!/讲得真好|谢谢你/.test(JSON.stringify(p))); assert.equal(C.status(p), '已清除');
+});
+test('T24 复制不等于执行；结果不明禁止重发；核实三项后才算已核验', async () => {
+  const k = K(); let c = await full('讲得真好！', k); no(() => C.apply('copied', c, { n: 1 }, k), /批准/);
+  c = C.apply('approve', c, { n: 1, cover: last(c).cover }, k); c = C.apply('copied', c, { n: 1 }, k); assert.equal(last(c).ext.status, '未执行'); assert.equal(c.items[0].status, '待核验');
+  c = C.apply('report', c, { n: 1, status: '结果不明', note: '断网' }, k); no(() => C.apply('copied', c, { n: 1 }, k), /不能重复/); no(() => C.apply('saveDraft', c, { text: 'x', persona: 'staff', cover: [] }, k), /不明确/);
+  no(() => C.apply('verify', c, { n: 1, place: true, content: false, time: k.now }, k), /核对/); c = C.apply('verify', c, { n: 1, place: true, content: true, time: k.now }, k); assert.equal(c.items[0].status, '已解答'); assert.equal(C.status(c), '办结');
+  let d = await full('讲得真好！', k); d = C.apply('approve', d, { n: 1, cover: last(d).cover }, k); d = C.apply('report', d, { n: 1, status: '待核验', posted: '【AI小助手】谢谢，收 88 元。' }, k); assert.ok(last(d).ext.diff); no(() => C.apply('verify', d, { n: 1, place: true, content: true, time: k.now }, K({ user: U['d-h2'] })), /审核人/);
+  d = C.apply('verify', d, { n: 1, place: true, content: true, time: k.now }, k); assert.equal(C.openTasks(d)[0].kind, '更正');
+});
+test('批准前每个问题都要有去向', async () => {
+  const c = await full('讲得真好！这堂课谁讲的？'), k = K(); no(() => C.apply('approve', c, { n: 1, cover: [c.items[0].id] }, k), /去向/);
+  const h = C.apply('holdItem', c, { id: c.items[1].id, reason: '等确认' }, k); assert.equal(last(C.apply('approve', h, { n: 1, cover: [c.items[0].id] }, k)).state, '批准');
+});
+test('T25 T26 两个窗口：旧版本被拒绝，同时认领只有一人成功，交班要确认', async () => {
+  const db = Mock.makeDb(), s1 = Store.open(db, 'a'), s2 = Store.open(db, 'b'), k = K(); let c = await full('我想报名。', k); c = await s1.mutate('demo', 'comments', c.id, 0, () => c);
+  const claim = (s, u) => s.mutate('demo', 'comments', c.id, c.v, x => C.apply('claim', x, { t: C.openTasks(x)[0].id }, K({ user: U[u] })));
+  const r = await Promise.allSettled([claim(s1, 'd-h1'), claim(s2, 'd-h2')]); assert.equal(r.filter(x => x.status === 'fulfilled').length, 1); assert.equal(r.find(x => x.status === 'rejected').reason.code, 'conflict');
+  let x = r.find(y => y.value).value; const t = C.openTasks(x)[0], me = U[t.owner], other = U[t.owner === 'd-h1' ? 'd-h2' : 'd-h1'];
+  no(() => C.apply('claim', x, { t: t.id }, K({ user: other })), /已经认领/);
+  x = C.apply('handover', x, { t: t.id, to: other }, K({ user: me })); assert.equal(C.openTasks(x)[0].owner, me.id); no(() => C.apply('accept', x, { t: t.id }, K({ user: me })), /不是交给你/);
+  x = C.apply('accept', x, { t: t.id }, K({ user: other })); assert.equal(C.openTasks(x)[0].owner, other.id);
+  x = C.apply('setDue', x, { t: t.id, due: Demo.NOW }, K({ user: other })); assert.ok(C.overdue(C.openTasks(x)[0], Demo.NOW)); assert.equal(C.rank(x, Demo.NOW), 1);
+  assert.equal(C.unsettled(x).length, 1);
+});
+test('人工补齐资料后只为未答部分写补充回复', async () => {
+  const k = K(); let c = publish(await full('这位是谁？我想报名。', k), k); const t = C.openTasks(c)[0]; c = C.apply('claim', c, { t: t.id }, k); no(() => C.apply('finish', c, { t: t.id, result: '答了', as: '已解答' }, k), /位置和时间/);
+  c = C.apply('finish', c, { t: t.id, result: '报名入口下周公布', as: '待拟答' }, k); assert.equal(AI.writable(c).length, 1); const w = await AI.write(ask, c, k); c = C.apply('saveDraft', c, w, k); assert.equal(c.drafts[0].ext.status, '已核验'); assert.equal(c.drafts.length, 2);
+});
+test('T28 原评论删除：停止回复，不记送达；没有样本时不算比率', async () => {
+  let c = await full('这位是谁？我想报名。'); c = C.apply('markGone', c, { reason: '页面显示已删除' }, K()); assert.ok(c.items.every(i => i.status === '终止' && /来源失效/.test(i.final))); assert.equal(C.status(c), '办结'); no(() => C.apply('approve', c, { n: 1, cover: [] }, K()), /已删除/);
+  const s = C.stats([c], Demo.NOW); assert.equal(s.solved, 0); assert.equal(C.rate(s.solved, s.due), '暂无样本');
+});
+test('T30 历史留言不自动处理，主办方来源和未知回复状态', () => {
+  const p = C.planImport([Demo.row('1', '新'), Demo.row('2', '旧', { fresh: '历史' }), Demo.row('3', '后台', { platform: '主办方后台' }), Demo.row('4', '不知道', { replied: '' }), Demo.row('5', '坏时间', { time: '2030-13-01' })], [], K());
+  assert.deepEqual(p.rows.map(r => r.result), ['新增', '新增', '拒收', '待核', '拒收']); assert.deepEqual(p.writes.map(c => c.picked), [true, false, true]);
+  no(() => C.apply('setItems', p.writes[2], { items: [{ q: 'x' }] }, K()), /核对来源/);
+});
+test('知识库：没有到期时间不能推定长期有效，边界含起点不含终点', () => {
+  const k = K(), n = C.kbOps.propose(null, { id: 'K9', body: 'a', persona: 'staff', from: 10 }, k); no(() => C.kbOps.confirm(n, { ver: 1 }, k), /到期时间/);
+  const v = { state: '生效', from: 10, to: 20 }; assert.deepEqual([9, 10, 19, 20].map(t => C.kbState(v, t)), ['未到生效时间', '生效', '生效', '已过期']);
+});
+test('讲稿：检索能找到对应段落，未发布的一节没有收录', () => {
+  const l = JSON.parse(fs.readFileSync(path.join(__dirname, '../app/lectures.json'), 'utf8')), ix = C.buildIndex(l), q = (k, s) => C.search(ix, k, s).map(x => x.title);
+  assert.ok(!l.some(x => /献祭的形式/.test(x.title))); assert.ok(q(['尼采', '苏格拉底', '普遍理性'], '尼采为什么这么讨厌苏格拉底？').includes('尼采为什么讨厌苏格拉底和基督教'));
+  assert.ok(q(['信仰', '天道', '良知'], '说中国人信的是天道良知，这不是偷换概念吗？').some(t => /信仰/.test(t))); assert.ok(q(['异化', '技术', '奴隶'], '人成了技术的奴隶').includes('仪式的悖论'));
+  assert.deepEqual(C.search(ix, [], '👍👍'), []); assert.equal(new Set(l.map(x => x.id)).size, l.length);
+});
+test('AI 返回格式异常时报错，漏写身份时补上', async () => {
+  assert.throws(() => AI.parse('抱歉'), /没有返回/); assert.throws(() => AI.cleanSplit({ items: [] }), /没有拆出/);
+  const c = C.apply('setItems', mk('讲得真好！'), { items: [{ quote: '讲得真好！', q: '夸奖', intent: 'A', persona: 'staff', flags: [], action: 'answer' }] }, K());
+  const w = await AI.write(async () => '{"text":"谢谢你","items":[]}', c, K()); assert.equal(w.text, '【AI小助手】谢谢你'); assert.equal(w.gaps[0].status, 'human');
+});
