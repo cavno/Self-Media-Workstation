@@ -46,6 +46,21 @@ class Text(unittest.TestCase):
         self.assertEqual(("今天很好", 1), (r[0]["t"], r[0]["bad"]))
         self.assertEqual(W.merge("", [], [], 0, 1), [])
 
+    def test_words_and_length(self):  # 模型一次能处理的总量有限，词多了声音就要切短
+        self.assertEqual(W.pick_words(""), ("", 18))
+        w, sec = W.pick_words("good will，绝对精神、绝对精神\n" + ",".join(f"第{i}个很长的专有名词" for i in range(50)))
+        self.assertTrue(w.startswith("good will,绝对精神,第0个") and "第40个" not in w)
+        self.assertTrue(12 <= sec < 18)
+
+    def test_cut(self):  # 过长的一段在安静处切开，不丢声音
+        import numpy as np
+        x = np.ones(W.RATE * 30, dtype=np.float32)
+        x[int(W.RATE * 9.5):W.RATE * 10] = 0
+        c = W.cut(x, W.RATE * 12)
+        self.assertTrue(9.5 <= c[0][1] / W.RATE <= 10)
+        self.assertEqual([c[0][0], c[-1][1]], [0, len(x)])
+        self.assertTrue(all(a[1] == b[0] for a, b in zip(c, c[1:])) and all(b - a <= W.RATE * 12 for a, b in c))
+
     def test_srt_ass(self):
         self.assertEqual(W.srt([[1000, 3723004, "字"]]), "1\n00:00:01,000 --> 01:02:03,004\n字\n")
         a = W.ass([[0, 1500, "{\\b1}字"]], 1080, 1920)

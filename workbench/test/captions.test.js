@@ -6,6 +6,7 @@ const all = U('admin', 'cutter', 'content', 'proof'), use = { transcribe: true }
 const line = (t, s = 0, o = {}) => Object.assign({ id: 'L0001', s, e: s + t.length * 200 + 300, o: t, t, c: [...t].map((_, i) => s + i * 200), x: [] }, o);
 const packOf = l => JSON.stringify({ kind: 'wb-transcript', ver: 1, media: { name: 'a.mp4', size: 5, mark: 'a'.repeat(32), dur: 9000, w: 1080, h: 1920 }, lines: l });
 const media = { name: 'a.mp4', size: 5, mark: 'a'.repeat(32), dur: 9000, w: 1080, h: 1920 };
+const width = t => [...t].reduce((n, ch) => n + (ch < '\x7f' ? .5 : 1), 0);
 const reg = () => K.apply('register', null, { id: 'v1', name: '录像', source: '自己拍的', day: '2030-01-01' }, all);
 
 test('文稿检查：格式不对、时间倒退、字数和时间对不上都拒收', () => {
@@ -52,17 +53,17 @@ test('断句：不超长，不拆人名和词，不改字，竖线强制断开',
   const t = '由罗马皇帝钦点的犹地亚王大希律王统治期间，月面样本缺少挥发性物质。';
   for (const k of ['tall', 'wide']) {
     const q = K.cues([line(t)], k, ['大希律王', '犹地亚王']).map(c => c[2]);
-    assert.ok(q.every(x => x.length <= K.SHAPES[k].max), q.join('/')); assert.ok(q.some(x => x.includes('大希律王')) && q.some(x => x.includes('犹地亚王')) && q.some(x => x.includes('物质')), q.join('/')); assert.ok(!q.some(x => /^[，。]|[，。]$/.test(x)));
+    assert.ok(q.every(x => width(x) <= K.SHAPES[k].max), q.join('/')); assert.ok(q.some(x => x.includes('大希律王')) && q.some(x => x.includes('犹地亚王')) && q.some(x => x.includes('物质')), q.join('/')); assert.ok(!q.some(x => /^[，。]|[，。]$/.test(x)));
   }
   assert.deepEqual(K.cues([line('你好|世界真大')], 'tall', []).map(c => c[2]), ['你好', '世界真大']);
   assert.deepEqual(K.cues([line('真的吗？他说：“圆周率约 3.14。”')], 'wide', []).map(c => c[2]).join('|').includes('3.14'), true);
-  assert.ok(K.cues([line('Internationalization 很长')], 'tall', []).every(c => c[2].length <= 14));
+  assert.ok(K.cues([line('Internationalization 很长')], 'tall', []).every(c => width(c[2]) <= 14));
 });
 test('随机文字断句后内容不变，时间递增、不重叠', () => {
   const pool = '自由的选择，与不受限制是两个问题。苏格拉底说：“认识你自己！”（笑）《理想国》A b 12.5、吗？|'; let r = 7; const rnd = n => (r = r * 48271 % 2147483647) % n;
   for (let i = 0; i < 300; i++) {
     const L = []; let s = 0; for (let j = 0; j < 3; j++) { let t = '好'; for (let k = rnd(60); k > 0; k--) t += pool[rnd(pool.length)]; const l = line(t, s); s = l.e + rnd(3) * 100; L.push(l); }
-    const q = K.cues(L, i % 2 ? 'tall' : 'wide', ['苏格拉底']); q.forEach((c, k) => { assert.ok(c[1] > c[0] && c[2]); assert.ok(c[2].length <= 16, c[2]); if (k) assert.ok(c[0] >= q[k - 1][1], JSON.stringify(q.slice(k - 1, k + 1))); });
+    const q = K.cues(L, i % 2 ? 'tall' : 'wide', ['苏格拉底']); q.forEach((c, k) => { assert.ok(c[1] > c[0] && c[2]); assert.ok(width(c[2]) <= (i % 2 ? 14 : 16), c[2]); if (k) assert.ok(c[0] >= q[k - 1][1], JSON.stringify(q.slice(k - 1, k + 1))); });
   }
 });
 test('导出的 SRT、压缩包和字幕包', () => {
@@ -77,3 +78,7 @@ test('AI 的改字建议只收能在原句里唯一找到、改动不大的', ()
   assert.deepEqual(K.fixes(null, L), {}); assert.deepEqual(K.fixes({ fixes: [null, 3] }, L), {});
 });
 test('演示字幕稿符合同样的格式', () => { const { part, video } = Demo.VIDEO(); assert.equal(part.lines.length, video.sub.n); K.parsePack(packOf(part.lines)); K.cues(part.lines, 'tall', []); });
+test('夹在中文里的英文词组不拆开，字母按半个汉字算宽度', () => {
+  const t = '然后变成 the will of the law 法的意思，个体的良知变成社会文化的 common will 了。', p = K.pieces(t, 16, []).map(([a, b]) => t.slice(a, b));
+  assert.equal(p.join(''), t); assert.ok(p.some(x => x.includes('the will of the law')) && p.some(x => x.includes('common will')), p.join('/'));
+});

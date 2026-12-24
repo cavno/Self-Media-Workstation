@@ -102,24 +102,25 @@
   function words(t, terms) {
     const out = [], L = (terms || []).filter(x => x.length > 1).sort((a, b) => b.length - a.length);
     const plain = (s, at) => { if (!s) return; if (SEG) for (const x of SEG.segment(s)) out.push([at + x.index, x.segment]); else [...s].reduce((p, ch) => (out.push([p, ch]), p + ch.length), at); };
-    let i = 0, from = 0;
-    while (i < t.length) { const hit = L.find(x => t.startsWith(x, i)); if (hit) { plain(t.slice(from, i), from); out.push([i, hit]); i += hit.length; from = i; } else i++; }
+    const low = t.toLowerCase(); let i = 0, from = 0;
+    while (i < t.length) { const hit = (x => x && t.slice(i, i + x.length))(L.find(x => low.startsWith(x.toLowerCase(), i))); if (hit) { plain(t.slice(from, i), from); out.push([i, hit]); i += hit.length; from = i; } else i++; }
     plain(t.slice(from), from); return out;
   }
   // 屏幕上显示的样子：逗号句号换成空格，保留问号、感叹号、书名号和引号
   const show = s => s.replace(/[，。、；：,;|]|(?<!\d)[.:]|[.:](?!\d)|——|…+/g, ' ').replace(/\s+/g, ' ').trim();
+  const wide = s => s.replace(/[\x20-\x7e]{2}/g, 'x').length; // 两个英文字母占一个汉字的宽度
   function pieces(t, max, terms) {
     // 太长的词（多半是外文）只能硬拆
-    const W = words(t, terms).flatMap(([p, w]) => show(w).length > max ? Array.from({ length: Math.ceil(w.length / max) }, (_, i) => [p + i * max, w.slice(i * max, i * max + max)]) : [[p, w]]);
+    const W = words(t, terms).flatMap(([p, w]) => wide(show(w)) > max ? Array.from({ length: Math.ceil(w.length / max) }, (_, i) => [p + i * max, w.slice(i * max, i * max + max)]) : [[p, w]]);
     const n = W.length, best = new Array(n + 1).fill(null); best[0] = { cost: 0, from: 0 };
-    const len = (a, b) => show(t.slice(W[a][0], b < n ? W[b][0] : t.length)).length;
+    const len = (a, b) => wide(show(t.slice(W[a][0], b < n ? W[b][0] : t.length)));
     for (let b = 1; b <= n; b++) {
       for (let a = b - 1; a >= 0; a--) {
         if (a < b - 1 && W[a][1].includes('|')) break; // 竖线是人工指定的断点
         const k = len(a, b); if (k > max) break; if (!best[a]) continue;
         const prev = W[b - 1][1], next = b < n ? W[b][1] : '';
         let cost = best[a].cost + 3 + (b === n || /[|]/.test(prev) ? 0 : /[。！？!?；;]/.test(prev) ? 0 : /[，、：,:]/.test(prev) ? 1 : 7) + (k < 5 ? (5 - k) * 2 : 0);
-        if (next && CLING.test(next)) cost += 8; if (next && /^[，。！？、；：,.!?;:”’）)》]/.test(next)) cost += 60; if (/[“‘（(《]$/.test(prev)) cost += 60;
+        if (next && CLING.test(next)) cost += 8; if (next && /^ *[a-z]/i.test(t.slice(W[b][0])) && /[a-z'] *$/i.test(t.slice(0, W[b][0]))) cost += 12; if (next && /^[，。！？、；：,.!?;:”’）)》]/.test(next)) cost += 60; if (/[“‘（(《]$/.test(prev)) cost += 60;
         if (!best[b] || cost < best[b].cost) best[b] = { cost, from: a };
       }
       if (!best[b]) best[b] = { cost: best[b - 1].cost + 99, from: b - 1 };
@@ -143,7 +144,7 @@
     if (bare(out.map(c => c[2]).join('')) !== bare(src.map(l => l.t).join(''))) fail('断句前后的文字不一致，没有导出');
     return out;
   }
-  const fast = c => bare(c[2]).length / ((c[1] - c[0]) / 1000) > 9.5;
+  const fast = c => wide(bare(c[2])) / ((c[1] - c[0]) / 1000) > 9.5;
   const stamp = ms => { const p = (n, k = 2) => String(n).padStart(k, '0'); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
   const srt = l => l.map((c, i) => `${i + 1}\n${stamp(c[0])} --> ${stamp(c[1])}\n${c[2]}\n`).join('\n');
   // 网页不能直接下载 .srt，所以放进一个不压缩的 zip
