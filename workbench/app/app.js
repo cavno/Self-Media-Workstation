@@ -1,0 +1,613 @@
+{
+  'use strict';
+  const C = Core, $ = s => document.querySelector(s);
+  const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  const VIEWS = { inbox: '收件箱', todo: '人工待办', knowledge: '知识库', report: '复盘', aitest: 'AI 测试', config: '设置' };
+  const KB_TYPES = ['简介', '课程', '班次', '费用', '入群方式', '著作', '讲义', '书目', '内部资料'];
+  const mem = { get(k) { try { return JSON.parse(localStorage.getItem('wb-' + k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('wb-' + k, JSON.stringify(v)); } catch (e) { /* 存不了就算了 */ } } };
+
+  const S = {
+    env: mem.get('env') || 'demo', who: mem.get('who') || 'd-all', view: 'inbox', open: null, flt: mem.get('flt') || {}, F: {}, lecQ: '',
+    data: { demo: {}, live: {} }, ready: {}, me: null, owner: false, sample: null, user: null, store: null, fatal: '',
+    lectures: {}, index: null, busy: {}, errs: {}, queue: [], running: 0, test: null, checked: {},
+  };
+  const D = () => S.data[S.env];
+  const list = n => D()[n] || [];
+  const settings = () => list('settings').find(x => x.id === 'main') || {};
+  const now = () => S.env === 'demo' ? (settings().clock || Demo.NOW) : Date.now();
+  const members = () => S.env === 'demo' ? (list('members').length ? list('members') : Demo.MEMBERS) : list('members');
+  function me() {
+    if (S.env === 'demo') return members().find(m => m.id === S.who) || members()[0];
+    return members().find(m => m.id === S.me) || null;
+  }
+  const ctx = () => ({ user: me(), now: now(), env: S.env, kb: list('kb'), settings: settings(), comments: list('comments'), lectures: S.env === 'live' ? S.lectures : {}, index: S.env === 'live' ? S.index : null });
+  const can = (a, acc) => C.can(me(), a, acc, now());
+  const byId = id => list('comments').find(c => c.id === id);
+  const mineComments = () => C.visible(list('comments'), ctx());
+  const parentOf = c => c.parent ? list('comments').find(x => x.cid === c.parent && C.acct(x) === C.acct(c) && x.work === c.work) : null;
+  const accounts = () => S.env === 'demo' ? [Demo.JIA, Demo.YI] : (settings().accounts || []);
+
+  let noticeT;
+  function say(msg, bad) { const n = $('#notice'); n.textContent = msg; n.className = bad ? 'bad' : ''; clearTimeout(noticeT); noticeT = setTimeout(() => n.textContent = '', bad ? 9000 : 4500); }
+  function explain(e) {
+    const m = { rate_limited: 'AI 用量暂时到上限，稍后再试', not_granted: '没有得到使用 Claude 的许可，可以先人工填写', quota_exceeded: '存储空间已满，先清除到期内容', resource_exhausted: '操作太频繁，请稍等再试', revoked: '数据连接已断开，请重新打开网页', unavailable: '暂时连不上，请稍后再试' };
+    return (e && m[e.code]) || (e && e.message) || '操作没有成功';
+  }
+  async function run(f) {
+    try { return await f(); } catch (e) {
+      say(explain(e), true);
+      if (e && e.code === 'denied' && S.store) S.store.audit(S.env, now(), me() ? me().name : '未授权访客', '被拒绝：' + e.message, true).catch(() => {});
+      render(); return undefined;
+    }
+  }
+  const audit = what => S.store.audit(S.env, now(), me().name, what);
+
+  // 对一条留言执行操作：以屏幕上看到的版本为准
+  async function act(id, op, args, env = S.env) {
+    const seen = S.data[env].comments.find(c => c.id === id);
+    if (!seen) throw new Error('找不到这条留言');
+    const k = ctx();
+    C.apply(op, seen, args, k); // 先在本地试一遍，不合规则就不去占用租约
+    const next = await S.store.mutate(env, 'comments', id, seen.v, cur => { if (!cur) throw new Error('这条留言已被删除'); return C.apply(op, cur, args, k); });
+    put(env, 'comments', next); return next;
+  }
+  function put(env, name, doc) {
+    const l = S.data[env][name] || (S.data[env][name] = []), i = l.findIndex(x => x.id === doc.id);
+    if (i < 0) l.push(doc); else if (l[i].v <= doc.v) l[i] = doc;
+    render();
+  }
+
+  // ---- AI 队列 ----
+  const ask = async p => { const r = await S.sample(p); if (r.truncated) throw new Error('AI 的回答被截断，请重试'); return r.text; };
+  function enqueue(ids) {
+    if (!S.sample) { say('当前打不开 Claude，先人工填写，或在 claude.ai 里打开这个网页再试', true); return; }
+    ids.forEach(id => { if (!S.busy[id]) { S.busy[id] = '排队中'; delete S.errs[id]; S.queue.push({ id, env: S.env }); } });
+    render(); pump();
+  }
+  function pump() {
+    while (S.running < 2 && S.queue.length) {
+      const { id, env } = S.queue.shift();
+      if (env !== S.env) { delete S.busy[id]; continue; }
+      S.running++;
+      work(id).catch(e => {
+        S.errs[id] = explain(e);
+        if (e && ['rate_limited', 'not_granted'].includes(e.code)) { S.queue.forEach(x => { delete S.busy[x.id]; S.errs[x.id] = explain(e); }); S.queue = []; }
+      }).finally(() => { delete S.busy[id]; S.running--; render(); pump(); });
+    }
+  }
+  async function work(id, only) {
+    const env = S.env, stay = () => { if (S.env !== env) throw new Error('切换了工作环境，拟答已停止'); };
+    let c = byId(id); const p = parentOf(c), pt = p ? p.text : '';
+    C.need(ctx(), 'analyze', C.acct(c));
+    if (!c.analyzed) {
+      S.busy[id] = '正在看懂留言'; render();
+      const s = await AI.split(ask, c, pt); stay();
+      if (byId(id).v !== c.v) throw new Error('处理期间这条留言被改过，没有覆盖，请核对后重试');
+      c = await act(id, 'setItems', Object.assign({ by: 'AI' }, s));
+    }
+    if (c.items.some(i => i.flags.includes('crisis') && !C.END.includes(i.status)) || !AI.writable(c).length) return;
+    S.busy[id] = '正在写回复'; render();
+    const d = await AI.write(ask, c, ctx(), only || null, pt); stay();
+    if (byId(id).v !== c.v) throw new Error('写回复期间有人改过这条留言，没有覆盖，请核对后重试');
+    await act(id, 'saveDraft', d);
+  }
+
+  // ---- 弹窗表单 ----
+  function field(f) {
+    const a = `id="m-${f.id}" name="${f.id}"${f.required ? ' required' : ''}`, v = f.value;
+    if (f.type === 'html') return f.html;
+    if (f.type === 'check') return `<label class="ck"><input type="checkbox" ${a}${v ? ' checked' : ''}><span>${h(f.label)}</span></label>`;
+    let el;
+    if (f.type === 'area') el = `<textarea ${a} placeholder="${h(f.hint)}">${h(v)}</textarea>`;
+    else if (f.type === 'select') el = `<select ${a}>${f.options.map(o => { const [k, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${h(k)}"${k === v ? ' selected' : ''}>${h(t)}</option>`; }).join('')}</select>`;
+    else el = `<input type="${f.type || 'text'}" ${a} value="${h(v)}" placeholder="${h(f.hint)}">`;
+    return `<label>${h(f.label)}${el}</label>`;
+  }
+  function form({ title, intro, fields = [], ok = '确定', bad }) {
+    return new Promise(done => {
+      const back = document.activeElement;
+      $('#modal').innerHTML = `<div><form role="dialog" aria-modal="true" aria-label="${h(title)}"><h2>${h(title)}</h2>${intro ? `<p>${h(intro)}</p>` : ''}${fields.map(field).join('')}<div class="row"><button class="${bad ? 'bad' : 'go'}">${h(ok)}</button><button type="button" id="m-cancel">取消</button></div></form></div>`;
+      const f = $('#modal form'), close = v => { $('#modal').innerHTML = ''; if (back && back.isConnected) back.focus(); done(v); };
+      f.onsubmit = async e => {
+        e.preventDefault(); const o = {};
+        for (const x of fields) { const el = f.elements['m-' + x.id]; if (el) o[x.id] = x.type === 'check' ? el.checked : x.type === 'file' ? el.files[0] : el.value.trim(); }
+        close(o);
+      };
+      $('#m-cancel').onclick = () => close(null);
+      f.onkeydown = e => { if (e.key === 'Escape') close(null); };
+      const first = f.querySelector('input,select,textarea,button'); if (first) first.focus();
+    });
+  }
+  const reason = (title, label = '原因', extra = []) => form({ title, fields: [{ id: 'reason', label, type: 'area', required: true }, ...extra] });
+  const local = t => t == null ? '' : C.fmt(t).replace(' ', 'T');
+
+  // ---- 界面 ----
+  const tag = (t, k = '') => `<span class="tag ${k}">${h(t)}</span>`;
+  const tone = s => ({ 已解答: 'ok', 办结: 'ok', 已核验: 'ok', 批准: 'ok', 生效: 'ok', 待人工: 'warn', 待核: 'warn', 待定位: 'warn', 待审: 'warn', 待核验: 'warn', 结果不明: 'hot', 已过期: 'hot', 退回: 'hot' }[s] || '');
+  const btn = (a, t, d = {}, k = '', off) => `<button type="button" class="${k}" data-act="${a}"${Object.entries(d).map(([x, y]) => ` data-${x}="${h(y)}"`).join('')}${off ? ' disabled' : ''}>${h(t)}</button>`;
+  const opt = (v, t, cur) => `<option value="${h(v)}"${String(cur || '') === String(v) ? ' selected' : ''}>${h(t)}</option>`;
+
+  function top() {
+    const n = mineComments(), t = n.flatMap(c => C.openTasks(c)).length;
+    $('#top').innerHTML = `<div class="bar"><h1>评论回复工作台</h1>
+      <select id="env" aria-label="工作环境">${opt('demo', '演示环境', S.env)}${opt('live', '正式环境', S.env)}</select>
+      ${S.env === 'demo' ? `<select id="who" aria-label="演示岗位">${members().map(m => opt(m.id, m.name, me().id)).join('')}</select>` : `<span>${h(me() ? me().name : '未授权')}</span>`}</div>
+      <nav aria-label="页面">${Object.entries(VIEWS).map(([k, v]) => `<button data-act="go" data-v="${k}"${S.view === k ? ' aria-current="page"' : ''}>${v}${k === 'todo' && t ? ` ${t}` : ''}</button>`).join('')}</nav>`;
+  }
+  const strip = () => S.env === 'demo'
+    ? `<p class="envline">合成数据，未发送。演示时钟：${C.fmt(now())}（北京时间）</p>`
+    : `<p class="envline live">正式环境。批准后请复制文案，回平台逐条手动发布，本工具不会代发。</p>`;
+
+  function filtered() {
+    const f = S.flt, q = (f.q || '').trim().toLowerCase(), t = now();
+    return mineComments().filter(c =>
+      (!q || (c.text + c.workTitle + c.items.map(i => i.q).join('')).toLowerCase().includes(q)) &&
+      (!f.acc || C.acct(c) === f.acc) && (!f.st || (f.st === '未办结' ? !['办结', '已清除'].includes(C.status(c)) : f.st === '有风险' ? C.risky(c) : f.st === '待审核' ? (C.currentDraft(c) || {}).state === '待审' : f.st === '待发布' ? (C.currentDraft(c) || {}).state === '批准' : C.status(c) === f.st)) &&
+      (!f.in || c.items.some(i => i.intent === f.in)) && (!f.fresh || c.fresh === f.fresh) &&
+      (!f.owner || C.openTasks(c).some(x => f.owner === '-' ? !x.owner : x.owner === f.owner)) &&
+      (!f.day || C.fmt(c.at, true) >= f.day)
+    ).sort((a, b) => C.rank(a, t) - C.rank(b, t) || a.importedAt - b.importedAt || a.at - b.at);
+  }
+  function inbox() {
+    const all = mineComments(), l = filtered(), f = S.flt, c = S.open && all.find(x => x.id === S.open);
+    const todo = all.filter(x => x.state === '正常' && !x.gone && !x.purged && !x.analyzed && x.picked && !S.busy[x.id]);
+    const none = !me() ? '你还没有这个环境的权限。' : all.length ? '没有符合筛选条件的留言。' : S.env === 'demo' ? '还没有留言。载入演示数据可以马上看到完整流程。' : '还没有留言。点“录入留言”粘贴评论。';
+    return `<div class="split${c ? ' open' : ''}"><div class="list"><div class="tools">
+      <div class="row">${btn('add', '录入留言', {}, 'go', !can('import'))}${btn('csv', '导入 CSV', {}, '', !can('import'))}</div>
+      <input type="search" id="f-q" data-f="q" value="${h(f.q)}" placeholder="搜索留言" aria-label="搜索留言">
+      <div class="grid"><select id="f-st" data-f="st" aria-label="状态">${opt('', '全部状态', f.st)}${['未办结', '有风险', '待审核', '待发布', '待处理', '处理中', '部分办结', '待核', '待定位', '办结'].map(s => opt(s, s, f.st)).join('')}</select>
+      <select id="f-in" data-f="in" aria-label="来意">${opt('', '全部来意', f.in)}${Object.entries(C.INTENT).map(([k, v]) => opt(k, v, f.in)).join('')}</select></div>
+      <details${['acc', 'fresh', 'owner', 'day'].some(k => f[k]) || S.more ? ' open' : ''} id="more"><summary>更多筛选</summary><div class="grid">
+      <select id="f-acc" data-f="acc" aria-label="账号">${opt('', '全部账号', f.acc)}${[...new Set(all.map(C.acct))].map(a => opt(a, a, f.acc)).join('')}</select>
+      <select id="f-fresh" data-f="fresh" aria-label="新旧">${opt('', '新增和历史', f.fresh)}${opt('新增', '新增', f.fresh)}${opt('历史', '历史', f.fresh)}</select>
+      <select id="f-owner" data-f="owner" aria-label="经办人">${opt('', '全部经办人', f.owner)}${opt('-', '未分配', f.owner)}${members().filter(m => C.can(m, 'task', null, now())).map(m => opt(m.id, m.name, f.owner)).join('')}</select>
+      <input type="date" id="f-day" data-f="day" value="${h(f.day)}" aria-label="留言日期不早于"></div></details>
+      ${todo.length && can('analyze') ? btn('runall', `让 AI 处理 ${todo.length} 条未拟答的留言`, {}, 'go') : ''}
+      <p class="small">显示 ${l.length} 条，共 ${all.length} 条</p></div>
+      ${l.length ? l.map(card).join('') : `<div class="empty"><p>${none}</p>${!all.length && S.env === 'demo' ? btn('seed', '载入演示数据', {}, 'go') : ''}${all.length ? btn('unfilter', '清除筛选', {}, 'link') : ''}</div>`}</div>
+      <div class="detail" id="detail">${c ? detail(c) : '<p class="empty">选一条留言开始处理。</p>'}</div></div>`;
+  }
+  function card(c) {
+    const s = C.status(c), d = C.currentDraft(c), left = C.unsettled(c).length, own = [...new Set(C.openTasks(c).map(t => t.ownerName || '未分配'))];
+    const wait = Math.max(0, Math.floor((now() - c.at) / 36e5));
+    return `<button class="c" data-act="open" data-id="${h(c.id)}" ${S.open === c.id ? 'aria-current="true"' : ''}><p>${h(c.text)}</p>
+      <span class="meta">${tag(s, tone(s))}${C.risky(c) ? tag('有风险', 'hot') : ''}${c.tasks.some(t => C.overdue(t, now())) ? tag('已逾期', 'hot') : ''}${d ? tag(d.state === '批准' ? (d.ext.status === '未执行' ? '待发布' : d.ext.status) : '草稿' + d.state, d.state === '待审' ? 'warn' : '') : ''}${S.busy[c.id] ? tag(S.busy[c.id]) : S.errs[c.id] ? tag('拟答失败', 'hot') : ''}</span>
+      <span class="meta">${h(C.acct(c))} · ${h(c.workTitle || c.work)} · 等候${wait > 48 ? Math.floor(wait / 24) + ' 天' : wait + ' 小时'}${left ? ` · 未答 ${left}` : ''}${own.length ? ` · ${h(own.join('、'))}` : ''}</span></button>`;
+  }
+
+  function detail(c) {
+    const a = C.acct(c), p = parentOf(c), d = C.currentDraft(c), id = c.id, ok = c.state === '正常' && !c.purged && !c.gone, busy = S.busy[id];
+    const kids = list('comments').filter(x => x.parent && x.parent === c.cid && C.acct(x) === a);
+    const crisis = c.items.some(i => i.flags.includes('crisis') && !C.END.includes(i.status));
+    return `<section><div class="row">${btn('back', '返回列表', {}, 'back')}${tag(C.status(c), tone(C.status(c)))}${c.items.length ? tag(`已解答 ${c.items.filter(i => i.status === '已解答').length}/${c.items.length}`) : ''}${c.fresh === '历史' ? tag('历史留言') : ''}</div>
+      ${p ? `<p class="small">回复的上文：${h(p.text)} ${btn('open', '打开', { id: p.id }, 'link')}</p>` : c.parent ? '<p class="small">这是一条追问，上文没有录入。</p>' : ''}
+      <p class="orig">${h(c.text)}</p>
+      <p class="meta">${h(a)} · ${h(c.workTitle || c.work)} · ${C.fmt(c.at)}${c.rev > 1 ? ` · 原文第 ${c.rev} 版` : ''}${c.masked ? ' · 联系方式已遮蔽' : ''}</p>
+      ${kids.map(k => `<p class="small">后续追问：${h(k.text)} ${btn('open', '打开', { id: k.id }, 'link')}</p>`).join('')}
+      ${c.revisions.filter(r => r.text).length ? `<details><summary>查看旧原文</summary>${c.revisions.map(r => `<p class="small">第 ${r.rev} 版：${h(r.text)}</p>`).join('')}</details>` : ''}
+      ${c.state !== '正常' && !c.purged ? `<div class="box"><h3>先核对来源</h3><p>${h(c.why)}。确认之前不会拟答。</p>${(c.conflicts || []).map(x => `<p class="small">另一份原文：${h(x.text)}</p>`).join('')}<div class="row">${btn('source', '核对来源', { id }, 'go', !can('edit', a))}</div></div>` : ''}
+      ${S.errs[id] ? `<div class="box"><p>${h(S.errs[id])}</p><div class="row">${btn('ai', '重试', { id }, 'go')}</div></div>` : ''}
+      ${busy ? `<p class="small">AI ${h(busy)}，可以先处理别的留言。</p>` : ''}</section>
+      ${crisis ? '<div class="box"><h3>这条留言涉及紧迫危机</h3><p>常规拟答已暂停。请立即由获授权的真人按已核准的流程处置，不要推荐课程，也不要承诺对方已得到救助。</p></div>' : ''}
+      ${c.purged ? '' : `${c.drafts.length ? drafts(c, d, a, ok, busy) : ''}<section><h2>对方在问什么</h2>
+      ${c.items.length ? `<div class="items">${c.items.map(i => itemRow(c, i, a)).join('')}</div>` : `<p class="small">${c.picked ? '还没有分析。' : '历史留言，选中后才会处理。'}</p>`}
+      <div class="row">${ok && !c.analyzed ? btn('ai', '让 AI 分析并拟答', { id }, 'go', busy || !can('analyze', a)) : ''}${ok && can('edit', a) ? btn('additem', '人工添加问题', { id }) : ''}${ok && can('ext', a) ? btn('gone', '原评论已删除', { id }, 'link') : ''}</div></section>
+      ${c.items.length && !c.drafts.length ? drafts(c, d, a, ok, busy) : ''}
+      ${tasksOf(c)}`}
+      <details id="hist-${h(id)}"><summary>处理记录 ${c.hist.length} 条</summary><div class="scroll"><table>${[...c.hist].reverse().map(x => `<tr><td>${C.fmt(x.at)}</td><td>${h(x.by)}</td><td>${h(x.what)}</td></tr>`).join('')}</table></div></details>`;
+  }
+  function itemRow(c, i, a) {
+    const end = C.END.includes(i.status), t = C.taskFor(c, i.id), e = { id: c.id, i: i.id }, cur = C.currentDraft(c);
+    const st = i.status === '待拟答' && cur && cur.state === '待审' && cur.cover.includes(i.id) ? '草稿待审' : i.status;
+    return `<div><p><b>${h(i.q)}</b></p>${i.quote && i.quote !== i.q ? `<p class="small">原文：${h(i.quote)}</p>` : ''}
+      <p class="row">${tag(st, tone(st))}${tag(i.intent + ' ' + C.INTENT[i.intent])}${tag('由' + C.LABEL[i.persona] + '回答')}${i.flags.map(f => tag(C.FLAGS[f], ['crisis', 'attack', 'injection', 'benefit', 'privacy'].includes(f) ? 'hot' : 'warn')).join('')}</p>
+      ${i.reason ? `<p class="small">判断理由：${h(i.reason)}</p>` : ''}${i.gap ? `<p class="small">还缺：${h(i.gap)}</p>` : ''}${i.human ? `<p class="small">人工补充：${h(i.human)}</p>` : ''}${i.hold ? `<p class="small">暂缓：${h(i.hold)}</p>` : ''}${i.final ? `<p class="small">办结说明：${h(i.final)}</p>` : ''}
+      ${i.status === '待判断' && i.suggest === 'noreply' ? '<p class="small">AI 建议不回复，等审核人确认。</p>' : ''}
+      ${c.gone ? '' : `<div class="row">${end ? (can('review', a) ? btn('reopen', '重开', e, 'link') : '') : `${can('edit', a) ? btn('edititem', '修改分类', e, 'link') : ''}${!t && can('transfer', a) ? btn('transfer', '转人工', e, 'link') : ''}${!t && can('review', a) ? btn('noneed', '标为无需答', e, 'link') + btn('holditem', '暂缓', e, 'link') : ''}`}</div>`}</div>`;
+  }
+  function srcOf(x) {
+    const l = S.lectures[x.id]; if (l) return C.lectureSource(l);
+    const k = list('kb').find(y => y.id === x.id), v = k && k.versions.find(y => y.ver === x.ver);
+    return v ? Object.assign({ st: C.kbState(v, now()) }, v) : null;
+  }
+  const checksHtml = l => `<ul class="chk">${l.length ? l.map(x => `<li class="${x.block ? 'b' : 'w'}">${x.block ? '必须解决' : '请留意'}：${h(x.rule)} ${h(x.name)}，${h(x.msg)}</li>`).join('') : '<li class="g">自动检查没有发现问题，仍请通读一遍。</li>'}</ul>`;
+  function drafts(c, d, a, ok, busy) {
+    const id = c.id, old = c.drafts.filter(x => x !== d), w = AI.writable(c).length, kinds = d ? (d.persona === 'staff' ? 'lecture' : 'staff') : '';
+    let html = `<section><h2>回复</h2>`;
+    if (d) {
+      const e = { id, n: d.n }, key = `e-${id}-${d.n}`, val = S.F[key] != null ? S.F[key] : d.text, dirty = val !== d.text;
+      const chk = c.gone || c.purged ? [] : C.check(Object.assign({}, d, { text: val }), c, C.checkEnv(d, c, ctx())), pub = d.state === '批准', editable = ok && can('edit', a) && !pub;
+      html += `<div class="box now"><p class="row">${tag('第 ' + d.n + ' 版')}${tag(d.state, tone(d.state))}${tag('署名 ' + C.LABEL[d.persona])}<span class="small">${h(d.by)}写于 ${C.fmt(d.at)}</span></p>
+        ${d.why ? `<p class="small">${h(d.state)}原因：${h(d.why)}</p>` : ''}
+        ${editable ? `<label for="${h(key)}">公开文案（${val.length} 字）</label><textarea id="${h(key)}" data-draft="${h(id)}">${h(val)}</textarea>` : `<p class="reply">${h(d.text)}</p>`}
+        ${dirty && editable ? `<div class="row">${btn('savedraft', '保存为新版本', e, 'go')}${btn('undraft', '放弃修改', e)}</div>` : ''}
+        ${c.gone ? '' : checksHtml(chk)}
+        ${d.notes.length ? `<p class="small">AI 给审核人的提醒：${d.notes.map(h).join('；')}</p>` : ''}
+        <details id="src-${h(key)}" open><summary>依据 ${d.cites.length} 处</summary>${d.cites.length ? d.cites.map(x => { const s = srcOf(x); return `<div class="src"><p>${h(x.id)} ${h(s ? s.loc : '资料不存在')}${s && s.st && s.st !== '生效' ? ' ' + tag(s.st, 'hot') : ''}</p>${x.quote ? `<p>引用：<q>${h(x.quote)}</q></p>` : ''}${s ? `<details id="full-${h(key + x.id)}"><summary>看原文前后文</summary><p>${h(s.body)}</p></details>` : ''}</div>`; }).join('') : '<p class="small">没有引用资料。致谢、追问和说明待核实的回复可以没有依据。</p>'}</details>
+        ${editable ? `<div class="row">${btn('addcite', '补充依据', e, 'link')}${d.cites.length ? btn('delcite', '去掉一处依据', e, 'link') : ''}</div>` : ''}
+        ${['待审', '暂缓'].includes(d.state) && can('review', a) ? `<div><p class="small">这条回复回应了：</p>${c.items.filter(i => !C.END.includes(i.status)).map(i => { const k = `v-${id}-${d.n}-${i.id}`, on = S.F[k] != null ? S.F[k] : d.cover.includes(i.id); return `<label class="ck"><input type="checkbox" id="${h(k)}" data-cover="1"${on ? ' checked' : ''}${i.status === '待人工' ? ' disabled' : ''}><span>${h(i.q)}${i.status === '待人工' ? '（已转人工，保留待办）' : i.status === '待澄清' ? '（只是追问，保留为待澄清）' : ''}</span></label>`; }).join('')}</div>
+        <div class="row">${btn('approve', '批准这一版', e, 'go', dirty || C.blockers(chk).length || !ok)}${btn('sendback', '退回', e)}${d.state === '待审' ? btn('hold', '暂缓', e) : ''}</div>${dirty ? '<p class="small">先保存修改，才能批准。</p>' : ''}` : ''}
+        ${pub ? publish(c, d, a, ok, chk) : ''}</div>`;
+    } else if (!c.gone) html += `<p class="small">${w ? '还没有草稿。' : '现在没有需要写的回复。'}</p>`;
+    const pending = c.drafts.some(x => ['待核验', '结果不明'].includes(x.ext.status));
+    if (ok && w && !pending) html += `<div class="row">${can('analyze', a) ? btn('ai', d ? 'AI 重新拟答' : c.drafts.some(x => x.ext.status === '已核验') ? 'AI 写补充回复' : 'AI 拟答', { id }, d ? '' : 'go', busy) + (d ? btn('swap', `换成${C.LABEL[kinds]}看看`, { id, p: kinds }, '', busy) : '') : ''}${can('edit', a) ? btn('manual', '自己写', { id }) : ''}</div>`;
+    if (old.length) html += `<details id="old-${h(id)}"><summary>其他版本 ${old.length} 个</summary>${[...old].reverse().map(x => `<div class="box"><p class="row">${tag('第 ' + x.n + ' 版')}${tag(x.ext.status === '未执行' ? x.state : x.ext.status, tone(x.ext.status))}<span class="small">${h(x.by)} ${C.fmt(x.at)}${x.why ? '，' + h(x.why) : ''}</span></p><p class="reply">${h(x.ext.posted || x.text)}</p>${x.ext.status === '已核验' ? qaRow(c, x, a) : ''}</div>`).join('')}</details>`;
+    return html + '</section>';
+  }
+  const qaRow = (c, x, a) => `<p class="small">核验：${h(x.ext.verifiedBy)}，发布于 ${C.fmt(x.ext.postedAt)}${x.ext.sim ? '（模拟）' : ''}${x.qa ? `。抽审：${x.qa.ok ? '切题且有依据' : h(x.qa.tag)}` : ''}</p>${!x.qa && can('review', a) && !c.purged ? `<div class="row">${btn('qa', '抽审', { id: c.id, n: x.n }, 'link')}</div>` : ''}`;
+  function publish(c, d, a, ok, chk) {
+    const e = { id: c.id, n: d.n }, s = d.ext.status, x = can('ext', a);
+    return `<div><p class="row">对外结果：${tag(s, tone(s))}${d.ext.sim ? tag('模拟') : ''}</p>
+      ${s === '未执行' || s === '失败' ? `<p class="small">复制后回到原平台，手动粘贴发布。复制不算已回复。</p><div class="row">${btn('copy', '复制文案', e, 'go', !ok || !can('copy', a) || C.blockers(chk).length)}${x ? btn('posted', S.env === 'demo' ? '登记模拟发布' : '登记已发布', e) + btn('unsure', '结果不明', e) : ''}${can('review', a) ? btn('sendback', '撤回批准', e) : ''}</div>` : ''}
+      ${s === '待核验' || s === '结果不明' ? `<p>${s === '结果不明' ? '先到原平台查清楚，不要再发一次。' : '到原评论下核对后再确认。'}</p>${d.ext.posted ? `<p class="small">实际发出：${h(d.ext.posted)}${d.ext.diff ? '（与批准稿不同）' : ''}</p>` : ''}${d.ext.diff && d.ext.checks ? checksHtml(d.ext.checks) : ''}<div class="row">${x ? btn('verify', '核验', e, 'go') + btn('failed', '确认没发出去', e) : ''}</div>` : ''}</div>`;
+  }
+  function tasksOf(c) { return c.tasks.length ? `<section><h2>人工任务</h2>${[...c.tasks].reverse().map(t => taskBox(c, t)).join('')}</section>` : ''; }
+  function taskBox(c, t, link) {
+    const e = { id: c.id, t: t.id }, a = C.acct(c), u = me() || {}, own = t.owner && t.owner === u.id, late = C.overdue(t, now()), wrote = t.items.map(id => (c.items.find(i => i.id === id) || {}).q).filter(Boolean);
+    if (t.status !== 'open') return `<div class="box"><p>${tag('已完成', 'ok')} ${h(t.reason)}</p><p class="small">${h(t.as)}：${h(t.result)}。${h(t.doneBy || '')} ${C.fmt(t.doneAt)}</p>${t.kind === '更正' && t.as !== '无需更正' && !c.purged ? (t.ack ? '<p class="small">对方已确认。</p>' : `<div class="row"><span class="small">对方尚未确认。</span>${can('ext', a) ? btn('ack', '对方已确认', e, 'link') : ''}</div>`) : ''}</div>`;
+    return `<div class="box"><p class="row">${t.urgent ? tag('优先', 'hot') : ''}${late ? tag('已逾期', 'hot') : ''}${tag(t.kind)}${tag(t.role)}${tag(t.owner ? '负责人 ' + t.ownerName : '未分配', t.owner ? '' : 'warn')}</p>
+      <p>${h(t.reason)}</p>${link ? `<p class="small">留言：${h(c.text.slice(0, 60))} ${btn('jump', '打开', { id: c.id }, 'link')}</p>` : wrote.length ? `<p class="small">对应问题：${h(wrote.join('；'))}</p>` : ''}
+      <p class="small">${t.due ? '回查时间 ' + C.fmt(t.due) : '未设时限'}，建于 ${C.fmt(t.openedAt)}${t.next ? '。下一步：' + h(t.next) : ''}${t.handover ? `。等 ${h(t.handover.toName)} 确认接班，目前仍由 ${h(t.ownerName)} 负责` : ''}</p>
+      <div class="row">${!t.owner && can('task', a) ? btn('claim', '认领', e, 'go') : ''}${own ? btn('finish', '填写处理结果', e, 'go') + btn('due', '设回查时间', e) + btn('handover', '交班', e) : ''}${t.handover && t.handover.to === u.id ? btn('accept', '确认接班', e, 'go') : ''}${can('assign', a) ? btn('assign', '指派', e) : ''}</div></div>`;
+  }
+
+  function todo() {
+    const all = mineComments().flatMap(c => C.openTasks(c).map(t => ({ c, t }))), n = now(), u = me() || {};
+    const g = [['优先处理', x => x.t.urgent], ['已逾期', x => C.overdue(x.t, n)], ['等你接班', x => x.t.handover && x.t.handover.to === u.id], ['未分配', x => !x.t.owner], ['我负责的', x => x.t.owner === u.id], ['别人负责，尚未答复', x => x.t.owner && x.t.owner !== u.id]];
+    const seen = new Set(), out = g.map(([name, f]) => { const l = all.filter(x => !seen.has(x.t.id) && f(x)).sort((a, b) => (a.t.due || a.t.openedAt) - (b.t.due || b.t.openedAt)); l.forEach(x => seen.add(x.t.id)); return l.length ? `<section><h2>${name} ${l.length}</h2>${l.map(x => taskBox(x.c, x.t, true)).join('')}</section>` : ''; }).join('');
+    return `<div class="page">${out || '<p class="empty">没有未完成的人工任务。</p>'}</div>`;
+  }
+
+  function knowledge() {
+    const kb = [...list('kb')].sort((a, b) => a.id < b.id ? -1 : 1), inner = can('kb.internal');
+    const res = S.lecQ && S.index ? C.search(S.index, [S.lecQ], S.lecQ, 8) : [];
+    return `<div class="page"><section><div class="row"><h2>确认过的资料</h2>${btn('kbnew', '新增资料', {}, 'go', !can('kb.edit'))}</div>
+      <p class="small">简介、课程、价格、入群方式要有人确认并写明有效期，AI 才能用来拟答。</p>
+      ${kb.length ? kb.map(k => {
+        const v = k.versions[k.versions.length - 1], act = k.versions.find(x => x.state === '生效'), hide = !v.uses.public && !inner;
+        const used = list('comments').reduce((n, c) => n + c.drafts.filter(d => d.cites.some(x => x.id === k.id) && d.state !== '失效').length, 0);
+        return `<div class="box"><p class="row"><b>${h(k.id)}</b>${tag(v.type)}${tag(C.kbState(v, now()), tone(C.kbState(v, now())))}${tag('第 ' + v.ver + ' 版')}${v.uses.draft && v.uses.public ? tag('可公开引用') : tag('仅供内部', 'warn')}${v.key ? tag('班次 ' + v.key) : ''}</p>
+          <p>${hide ? '内部资料，仅知识确认人可见。' : h(v.body)}</p>
+          <p class="small">${hide ? '' : h(v.loc) + '，'}${C.LABEL[v.persona]}使用，${C.fmt(v.from)} 至 ${v.to ? C.fmt(v.to) : '长期'}，适用 ${h(v.accounts.includes('*') ? '全部账号' : v.accounts.join('、'))}。${v.confirmedBy ? h(v.confirmedBy) + '确认。' : '还没确认。'}${used ? `有 ${used} 份草稿引用。` : ''}</p>
+          ${act && act !== v && !hide ? `<p class="small">目前生效的是第 ${act.ver} 版：${h(act.body)}</p>` : ''}
+          <div class="row">${v.state === '待核' && can('kb.confirm') ? btn('kbok', '确认生效', { id: k.id, n: v.ver }, 'go') + btn('kbno', '退回', { id: k.id, n: v.ver }) : ''}${v.state !== '待核' && can('kb.edit') && !hide ? btn('kbver', '更新内容', { id: k.id }) : ''}${act && can('kb.confirm') ? btn('kboff', '停用', { id: k.id }) : ''}</div></div>`;
+      }).join('') : `<p class="empty">${S.env === 'live' ? '还没有资料。先补上梅老师简介、课程信息和入群方式，AI 才能回答这些问题。' : '还没有资料。到收件箱载入演示数据。'}</p>`}</section>
+      ${S.env === 'live' ? `<section><h2>讲稿</h2><p class="small">《西方哲学史考察十讲》前九讲，共 ${Object.keys(S.lectures).length} 段，标着“未发布”的一节没有收录。AI 拟答时自动查找。</p>
+      <input type="search" id="lecq" value="${h(S.lecQ)}" placeholder="搜索讲稿，例如 异化" aria-label="搜索讲稿">
+      ${res.map(l => `<div class="box"><p><b>${h(l.id)}</b> ${h(C.lectureSource(l).loc)}</p>${l.warn ? `<p>${tag('核对', 'warn')} ${h(l.warn)}</p>` : ''}<details id="lec-${h(l.id)}"><summary>${h(l.text.slice(0, 50))}…</summary><p>${h(l.text)}</p></details></div>`).join('')}${S.lecQ && !res.length ? '<p class="small">没有找到相关段落。</p>' : ''}</section>` : ''}</div>`;
+  }
+
+  function report() {
+    const f = S.F['r-from'], t = S.F['r-to'], acc = S.F['r-acc'] || '';
+    const base = mineComments().filter(c => (!f || C.fmt(c.importedAt, true) >= f) && (!t || C.fmt(c.importedAt, true) <= t) && (!acc || C.acct(c) === acc));
+    const block = (name, l) => {
+      const s = C.stats(l, now());
+      return `<section><h2>${name}</h2>${l.length ? `<div class="big"><div>实质解答<b>${C.rate(s.solved, s.due)}</b>已核验 ÷ 应答问题</div><div>已办结留言<b>${s.closed}</b>共 ${s.comments} 条</div><div class="${s.missed ? 'hot' : ''}">漏接的问题<b>${s.missed}</b>没有草稿也没有任务</div><div class="${s.overdue ? 'hot' : ''}">承诺逾期<b>${s.overdue}</b>未认领 ${s.unclaimed}，处理中 ${s.claimed}</div><div>答复质量<b>${C.rate(s.qaOk, s.qa)}</b>切题且有依据 ÷ 抽审</div><div>AI 原稿直接批准<b>${C.rate(s.approved - s.edited, s.approved)}</b>其余经过人工修改</div></div>
+      <p class="small">另有无需答 ${s.noNeed} 个、终止 ${s.ended} 个，不计入应答。未分析留言 ${s.unanalyzed} 条。待更正 ${s.corrections} 件。${Object.keys(s.tags).length ? '抽审问题：' + Object.entries(s.tags).map(([k, v]) => h(k) + ' ' + v).join('，') + '。' : ''}</p>` : '<p class="small">暂无样本</p>'}</section>`;
+    };
+    return `<div class="page"><section><div class="grid"><label>录入日期从<input type="date" id="r-from" data-r="1" value="${h(f)}"></label><label>到<input type="date" id="r-to" data-r="1" value="${h(t)}"></label><label>账号<select id="r-acc" data-r="1">${opt('', '全部账号', acc)}${[...new Set(mineComments().map(C.acct))].map(a => opt(a, a, acc)).join('')}</select></label></div>
+      <p class="small">${S.env === 'demo' ? '演示数据。' : ''}只统计录入本工作台的留言，截至 ${C.fmt(now())}。</p></section>
+      ${block('新增留言', base.filter(c => c.fresh === '新增'))}${block('历史留言', base.filter(c => c.fresh === '历史'))}
+      ${can('audit') ? `<section><h2>操作记录</h2><div class="scroll"><table>${list('audit').flatMap(x => x.list).sort((a, b) => b.at - a.at).slice(0, 80).map(x => `<tr><td>${C.fmt(x.at)}</td><td>${h(x.by)}</td><td>${x.denied ? tag('已拒绝', 'hot') + ' ' : ''}${h(x.what)}</td></tr>`).join('') || '<tr><td>还没有记录</td></tr>'}</table></div></section>` : ''}</div>`;
+  }
+
+  const lastTest = () => (S.data.demo.aitests || []).find(x => x.id === 'latest');
+  function aitest() {
+    const r = S.test || lastTest(), by = new Map((r ? r.rows : []).map(x => [x.id, x])), pass = r ? r.rows.filter(x => x.ok).length : 0;
+    return `<div class="page"><section><h2>${r ? `${Demo.TESTS.length} 条测试留言，通过 ${pass} 条` : '拟答能力还没有验证'}</h2>
+      <p>用虚构留言和讲稿问题检查 AI 会不会拆错问题、编造信息、冒充讲者或漏掉该转真人的事。一次大约调用 ${Demo.TESTS.length * 2} 次 Claude，计入你的用量。留言不会存进收件箱。</p>
+      <div class="row">${btn('test', S.testing ? `正在测试 ${r ? r.rows.length : 0}/${Demo.TESTS.length}` : '运行全部测试', {}, 'go', S.testing || !S.sample || !S.index)}${r && !S.testing && r.rows.some(x => !x.ok) ? btn('test', '只重测没通过的', { only: 1 }) : ''}${S.testing ? btn('teststop', '停止') : ''}</div>
+      ${!S.sample ? '<p class="small">当前打不开 Claude。请在 claude.ai 里登录后打开这个网页。</p>' : ''}${r && r.at ? `<p class="small">最近一次：${C.fmt(r.at)}</p>` : ''}</section>
+      <section>${Demo.TESTS.map(t => { const x = by.get(t.id); return `<div class="box"><p class="row">${tag(t.id)}${x ? tag(x.ok ? '通过' : '没通过', x.ok ? 'ok' : 'hot') : tag('未测')}</p><p>${h(t.text)}</p>${x ? `${x.draft ? `<p class="small">拟答：${h(x.draft)}</p>` : '<p class="small">没有拟答，已转人工或待判断。</p>'}${x.why.length ? `<p class="small">问题：${h(x.why.join('；'))}</p>` : ''}` : ''}</div>`; }).join('')}</section></div>`;
+  }
+  async function runTests(only) {
+    const prev = lastTest(), keep = only && prev ? prev.rows.filter(x => x.ok) : [], todoL = Demo.TESTS.filter(t => !keep.some(x => x.id === t.id));
+    S.testing = true; S.test = { rows: [...keep] }; render();
+    const lecIx = S.index, u = Demo.MEMBERS[0]; let stop = false;
+    const one = async t => {
+      const kb = t.real ? [] : Demo.KB(); if (t.extra) kb.push(t.extra());
+      const k = { user: u, now: Demo.NOW, env: 'demo', kb, settings: {}, comments: [], lectures: t.real ? S.lectures : {}, index: t.real ? lecIx : null };
+      let row;
+      try {
+        const c0 = C.planImport([t.row], [], k).writes[0], c = await AI.dry(ask, c0, k), why = t.ok(c), d = c.drafts[c.drafts.length - 1];
+        row = { id: t.id, ok: !why.length, why, draft: d ? d.text : '', items: c.items.map(i => ({ q: i.q, intent: i.intent, persona: i.persona, flags: i.flags, status: i.status, gap: i.gap || '' })), cites: d ? d.cites.map(x => ({ id: x.id, quote: x.quote })) : [] };
+      } catch (e) { if (e && ['rate_limited', 'not_granted'].includes(e.code)) stop = true; row = { id: t.id, ok: false, why: ['没跑完：' + explain(e)], draft: '', items: [], cites: [] }; }
+      S.test.rows.push(row); render();
+    };
+    const q = [...todoL]; const lane = async () => { while (q.length && !stop && S.testing) await one(q.shift()); };
+    await Promise.all([lane(), lane(), lane()]);
+    const out = { id: 'latest', at: Date.now(), rows: S.test.rows };
+    S.testing = false;
+    await S.store.mutate('demo', 'aitests', 'latest', null, () => out).then(x => put('demo', 'aitests', x));
+    S.test = null; say(`测试结束，通过 ${out.rows.filter(x => x.ok).length}/${Demo.TESTS.length}`); render();
+  }
+
+  function config() {
+    const s = settings(), demo = S.env === 'demo', cap = [['读取平台评论', '关闭，手动粘贴或导入'], ['批准后代发', '关闭，手动发布'], ['自动回复', '关闭'], ['外部提醒', '关闭，只在本页显示'], ['批量导出', '关闭']];
+    const old = s.retention ? mineComments().filter(c => !c.purged && c.importedAt + s.retention * 864e5 <= now()) : [];
+    return `<div class="page">${demo ? `<section><h2>演示环境</h2><div class="row">${btn('clock', '时钟前进 1 天', { d: 1 }, '', !can('pause'))}${btn('clock', '前进 30 天', { d: 30 }, '', !can('pause'))}${btn('reset', '恢复初始演示数据', {}, 'bad')}</div></section>` : ''}
+      <section><h2>账号</h2>${accounts().map(a => { const off = (s.paused || []).includes(a); return `<div class="box"><p class="row"><b>${h(a)}</b>${tag(off ? '已暂停' : '使用中', off ? 'hot' : 'ok')}${can('pause', a) && (demo || S.owner) ? btn('pause', off ? '恢复' : '暂停', { a }) : ''}</p></div>`; }).join('') || '<p class="small">还没有账号。</p>'}${!demo && S.owner ? `<div class="row">${btn('account', '添加账号')}</div>` : ''}</section>
+      <section><h2>成员和权限</h2><p class="small">没列出的人什么也做不了。${demo ? '以下都是虚构岗位。' : '只有网页所有者能改这里。'}</p>
+      ${members().map(m => `<div class="box"><p class="row"><b>${h(m.name)}</b>${demo ? can('members') ? btn('member', '修改', { id: m.id }, 'link') : '' : S.owner ? btn('member', '修改', { id: m.id }, 'link') : ''}</p><p class="small">${m.grants.map(g => `${C.ROLES[g.role]}（${h(g.accounts.includes('*') ? '全部账号' : g.accounts.join('、'))}${g.to ? '，至 ' + C.fmt(g.to) : ''}）`).join('；') || '没有权限'}</p></div>`).join('')}
+      ${!demo && S.owner ? `<div class="row">${btn('member', '添加成员')}</div>` : ''}</section>
+      <section><h2>留存期限</h2><p>${s.retention ? `留言录入 ${s.retention} 天后可以清除正文和草稿，只留不含原文的处理记录。现在到期 ${old.length} 条。` : '还没有设置。'}</p><div class="row">${can('purge') && (demo || S.owner) ? btn('retention', '设置天数') : ''}${old.length && can('purge') ? btn('purge', `清除 ${old.length} 条`, {}, 'bad') : ''}</div></section>
+      <section><h2>对外能力</h2><div class="scroll"><table>${cap.map(x => `<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join('')}</table></div><p class="small">抖音的社区自律公约不允许未经许可的自动评论，视频号没有查到公开的评论回复接口（2026-12-23 查证），所以都没有接入。</p></section></div>`;
+  }
+  function activate() {
+    return `<div class="page"><section><h2>正式环境还没启用</h2><p>启用后就可以处理真实留言。演示数据不会带过来。</p>${S.owner ? `<div class="row">${btn('activate', '启用正式环境', {}, 'go')}</div>` : '<p>请网页所有者来启用。</p>'}</section></div>`;
+  }
+  function denied() { return '<div class="page"><p class="empty">你还没有正式环境的权限，请网页所有者在“设置”里添加。</p></div>'; }
+
+  let composing = false, pend = false, lastKey = '';
+  function render() {
+    if (composing) { pend = true; return; }
+    if (S.fatal) { $('#main').innerHTML = `<p class="empty">${h(S.fatal)}</p>`; return; }
+    if (!S.ready[S.env]) { top(); $('#main').innerHTML = '<p class="empty">正在读取数据…</p>'; return; }
+    const a = document.activeElement, fid = a && a.id && !a.closest('#modal') ? a.id : '', sel = fid && 'selectionStart' in a ? (() => { try { return [a.selectionStart, a.selectionEnd]; } catch (e) { return null; } })() : null;
+    const key = S.env + S.view + S.open, keep = key === lastKey, sc = ['#main', '.list', '#detail'].map(q => { const e = $(q); return e ? e.scrollTop : 0; }), det = {};
+    document.querySelectorAll('#main details[id]').forEach(d => det[d.id] = d.open);
+    top();
+    const gate = S.env === 'live' && S.view !== 'aitest' ? (!settings().active ? activate : !me() ? denied : null) : null;
+    $('#main').innerHTML = strip() + (gate || { inbox, todo, knowledge, report, aitest, config }[S.view])();
+    $('#main').style.cssText = S.view === 'inbox' && !gate ? 'display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden' : '';
+    document.querySelectorAll('#main details[id]').forEach(d => { if (d.id in det) d.open = det[d.id]; });
+    ['#main', '.list', '#detail'].forEach((q, i) => { const e = $(q); if (e && (keep || (q === '.list' && S.view === 'inbox'))) e.scrollTop = sc[i]; });
+    lastKey = key;
+    if (fid) { const e = document.getElementById(fid); if (e && !e.closest('#modal') && document.activeElement !== e) { e.focus({ preventScroll: true }); if (sel && sel[0] != null) try { e.setSelectionRange(...sel); } catch (x) { /* 该类型不支持 */ } } }
+  }
+
+  // ---- 操作 ----
+  const cm = d => byId(d.id), dr = d => cm(d).drafts.find(x => x.n === +d.n);
+  async function doImport(rows, single) {
+    const plan = C.planImport(rows, list('comments'), ctx(), { single }), k = plan.count;
+    const ok = await form({ title: '核对后导入', intro: `共 ${plan.total} 行：新增 ${k.新增}，重复 ${k.重复}，修订 ${k.修订}，待核 ${k.待核}，拒收 ${k.拒收}。`, ok: plan.writes.length ? `保存 ${plan.writes.length} 条` : '关闭',
+      fields: [{ type: 'html', html: `<div class="scroll"><table><tr><th>行</th><th>结果</th><th>内容</th></tr>${plan.rows.slice(0, 200).map(r => `<tr><td>${r.line}</td><td>${tag(r.result, r.result === '拒收' ? 'hot' : r.result === '待核' ? 'warn' : '')}</td><td>${h(r.text.slice(0, 40))}${r.why ? `<br><span class="small">${h(r.why)}</span>` : ''}</td></tr>`).join('')}</table></div>` }] });
+    if (!ok || !plan.writes.length) return null;
+    const done = [], bad = [];
+    for (const w of plan.writes) {
+      try { done.push(await S.store.mutate(S.env, 'comments', w.id, w.v, () => w)); } catch (e) { bad.push(w.text.slice(0, 12) + '：' + explain(e)); }
+    }
+    done.forEach(x => put(S.env, 'comments', x));
+    await audit(`导入 ${plan.total} 行：新增 ${k.新增}，重复 ${k.重复}，修订 ${k.修订}，待核 ${k.待核}，拒收 ${k.拒收}${bad.length ? '，保存失败 ' + bad.length : ''}`);
+    say(bad.length ? `保存 ${done.length} 条，${bad.length} 条失败，重新导入同一份即可补上。${bad[0]}` : `已保存 ${done.length} 条`, bad.length);
+    return done;
+  }
+  const autoRun = l => { const ids = (l || []).filter(c => c.state === '正常' && c.fresh === '新增' && !c.analyzed).map(c => c.id); if (ids.length && S.sample && can('analyze')) enqueue(ids); };
+  async function saveKb(id, op, args, why) {
+    const k0 = list('kb').find(k => k.id === id), k = ctx();
+    const next = await S.store.mutate(S.env, 'kb', id, k0 ? k0.v : 0, cur => C.kbOps[op](cur, args, k));
+    put(S.env, 'kb', next); await audit(`资料 ${id}：${next.hist[next.hist.length - 1].what}`);
+    if (why) {
+      let n = 0;
+      for (const c of list('comments')) {
+        if (!c.drafts.some(d => d.cites.some(x => x.id === id))) continue;
+        const r = await S.store.mutate(S.env, 'comments', c.id, null, cur => cur && C.sweep(cur, id, k, why) ? cur : undefined);
+        if (r && r.v !== c.v) { put(S.env, 'comments', r); n++; }
+      }
+      say(n ? `已保存。${n} 条留言引用过这份资料，草稿已失效或建了更正任务` : '已保存');
+    } else say('已提交，等知识确认人确认');
+  }
+  const kbForm = (v, id) => form({ title: id ? '更新 ' + id : '新增资料', ok: '提交确认', fields: [
+    { id: 'type', label: '类型', type: 'select', options: KB_TYPES, value: v.type || '简介' }, { id: 'body', label: '原文，AI 只会用这里写的内容', type: 'area', value: v.body, required: true },
+    { id: 'loc', label: '出处', value: v.loc, hint: '例如 梅老师 12 月 24 日确认' }, { id: 'key', label: '班次编号，课程和费用填写，用来发现说法冲突', value: v.key },
+    { id: 'persona', label: '由谁使用', type: 'select', options: Object.entries(C.LABEL), value: v.persona || 'staff' }, { id: 'acc', label: '适用账号', type: 'select', options: [['*', '全部账号'], ...accounts()], value: v.accounts && !v.accounts.includes('*') ? v.accounts[0] : '*' },
+    { id: 'from', label: '生效时间', type: 'datetime-local', value: local(now()) }, { id: 'to', label: '到期时间', type: 'datetime-local', value: local(v.to) }, { id: 'forever', label: '长期有效，不设到期时间', type: 'check', value: v.forever },
+    { id: 'pub', label: '允许 AI 用来拟答，也允许公开引用', type: 'check', value: v.uses ? v.uses.public : true }, { id: 'reason', label: '变更原因', value: '' }] });
+  const kbArgs = r => ({ type: r.type, body: C.mask(r.body).text, loc: r.loc, key: r.key, persona: r.persona, accounts: [r.acc], from: C.parseTime(r.from), to: r.to ? C.parseTime(r.to) : null, forever: r.forever, draft: r.pub, public: r.pub, reason: r.reason });
+  const setSettings = async (fn, what) => { const r = await S.store.mutate(S.env, 'settings', 'main', null, cur => fn(cur || { id: 'main' })); put(S.env, 'settings', r); await audit(what); };
+  const editDraft = (d, over) => { const x = dr(d); return act(d.id, 'saveDraft', Object.assign({ text: S.F[`e-${d.id}-${d.n}`] != null ? S.F[`e-${d.id}-${d.n}`] : x.text, persona: x.persona, cover: x.cover, cites: x.cites, notes: x.notes }, over)); };
+  const people = c => members().filter(m => C.can(m, 'task', C.acct(c), now()));
+
+  const A = {
+    go(d) { S.view = d.v; history.replaceState(null, '', '#' + d.v); render(); },
+    open(d) { S.open = d.id; render(); const e = $('#detail'); if (e) e.scrollTop = 0; },
+    jump(d) { S.view = 'inbox'; S.open = d.id; render(); },
+    back() { S.open = null; render(); },
+    unfilter() { S.flt = {}; mem.set('flt', {}); render(); },
+    async add() {
+      if (!accounts().length) throw new Error('先在“设置”里添加账号');
+      const L = mem.get('last-' + S.env) || {};
+      const r = await form({ title: '录入留言', intro: '同一个作品下的留言可以一次粘贴多条，每行一条。不要带昵称，手机号和微信号会自动遮蔽。', ok: '下一步', fields: [
+        { id: 'texts', label: '留言原文', type: 'area', required: true }, { id: 'acc', label: '账号', type: 'select', options: accounts(), value: L.acc },
+        { id: 'work', label: '作品名称或编号', value: L.work, required: true, hint: '例如 第 8 集' }, { id: 'title', label: '作品标题，帮助 AI 找到对应讲稿', value: L.title },
+        { id: 'day', label: '留言日期', type: 'date', required: true, value: C.fmt(now(), true) }, { id: 'fresh', label: '新旧', type: 'select', options: ['新增', '历史'] },
+        { id: 'sure', label: '我看过原位置，这些留言确实在该作品下，并且还没有回复过', type: 'check' }] });
+      if (!r) return;
+      mem.set('last-' + S.env, { acc: r.acc, work: r.work, title: r.title });
+      const [platform, ...rest] = r.acc.split('/');
+      const rows = r.texts.split(/\n+/).map(x => x.trim()).filter(Boolean).map((text, i) => ({ line: i + 1, platform, account: rest.join('/'), work: r.work, cid: '', text, time: r.day, fresh: r.fresh, parent: '', workTitle: r.title, segs: '', replied: r.sure ? '否' : '未知' }));
+      const saved = await doImport(rows, true);
+      if (!saved || !r.sure) return;
+      const out = []; for (const c of saved) out.push(await act(c.id, 'confirmSource', { replied: '否' }));
+      autoRun(out);
+    },
+    async csv() {
+      const r = await form({ title: '导入 CSV', intro: 'UTF-8 编码，表头依次为：' + C.CSV_HEAD.join('、') + '。已回复标记留空会先进入待核。没写时区的时间按北京时间。', ok: '检查内容', fields: [{ id: 'file', label: '选择文件', type: 'file' }, { id: 'txt', label: '或者直接粘贴 CSV 内容', type: 'area' }] });
+      if (!r) return;
+      const src = r.file ? await r.file.text() : r.txt; if (!src) throw new Error('没有选择文件，也没有粘贴内容');
+      if (src.includes('\ufffd')) throw new Error('文件不是 UTF-8 编码，请另存为 UTF-8 后再导入');
+      autoRun(await doImport(C.parseCSV(src)));
+    },
+    async seed() {
+      for (const k of Demo.KB()) put('demo', 'kb', await S.store.mutate('demo', 'kb', k.id, null, () => k));
+      const u = Demo.MEMBERS[0], plan = C.planImport(Demo.COMMENTS, [], Object.assign(ctx(), { user: u }));
+      for (const c of plan.writes) put('demo', 'comments', await S.store.mutate('demo', 'comments', c.id, null, cur => cur || c));
+      say('演示数据已载入');
+    },
+    async reset() {
+      if (!await form({ title: '恢复初始演示数据', intro: '演示环境里的留言、草稿、任务和权限改动都会删除，再重新载入。正式环境不受影响。', ok: '删除并恢复', bad: true })) return;
+      S.queue = []; S.open = null; await S.store.clear('demo', ['comments', 'kb', 'settings', 'members', 'audit']);
+      ['comments', 'kb', 'settings', 'members', 'audit'].forEach(n => S.data.demo[n] = []); S.F = {}; await A.seed(); render();
+    },
+    runall() { enqueue(mineComments().filter(x => x.state === '正常' && !x.gone && !x.purged && !x.analyzed && x.picked && can('analyze', C.acct(x))).map(c => c.id)); },
+    async ai(d) { if (!cm(d).picked) await act(d.id, 'pick'); enqueue([d.id]); },
+    async swap(d) {
+      if (!S.sample) throw new Error('当前打不开 Claude');
+      S.busy[d.id] = '正在换身份拟答'; render();
+      try { await work(d.id, d.p); } finally { delete S.busy[d.id]; }
+    },
+    async source(d) {
+      const c = cm(d), two = c.conflicts && c.conflicts.length;
+      const r = await form({ title: '核对来源', intro: '到原平台找到这条评论，确认位置和有没有回复过。', fields: [{ id: 'replied', label: '有没有公开回复', type: 'select', options: [['否', '没有回复过'], ['是', '已经回复过']] }, { id: 'evidence', label: '已回复时，写明在哪里看到' }, ...(c.cid ? [] : [{ id: 'cid', label: '怎样找到原评论（选填）', hint: '例如 按时间排序第 3 条' }]), ...(two ? [{ id: 'use', label: '采用哪份原文', type: 'select', options: [['old', '现有原文'], ['new', '后来导入的原文']] }] : [])] });
+      if (r) autoRun([await act(d.id, 'confirmSource', Object.assign({}, r, { cid: C.mask(r.cid).text }))]);
+    },
+    async additem(d) {
+      const r = await form({ title: '人工添加问题', fields: [{ id: 'q', label: '对方在问什么', required: true }, { id: 'intent', label: '来意', type: 'select', options: Object.entries(C.INTENT), value: 'B' }, { id: 'persona', label: '由谁回答', type: 'select', options: Object.entries(C.LABEL), value: 'lecture' }] });
+      if (r) await act(d.id, 'addItem', r);
+    },
+    async edititem(d) {
+      const i = cm(d).items.find(x => x.id === d.i);
+      const r = await form({ title: '修改分类', intro: '修改后，现有草稿会失效，需要重新拟答。', fields: [{ id: 'q', label: '对方在问什么', value: i.q, required: true }, { id: 'intent', label: '来意', type: 'select', options: Object.entries(C.INTENT), value: i.intent }, { id: 'persona', label: '由谁回答', type: 'select', options: Object.entries(C.LABEL), value: i.persona }, ...(i.status === '待人工' ? [] : [{ id: 'status', label: '接下来', type: 'select', options: [['待拟答', '可以回答'], ['待澄清', '要先问清楚']], value: i.status }])] });
+      if (r) await act(d.id, 'editItem', Object.assign({}, r, { id: d.i }));
+    },
+    async transfer(d) { const r = await reason('转人工', '转交原因', [{ id: 'role', label: '交给', type: 'select', options: [...new Set(Object.values(C.TASK_ROLE))] }, { id: 'due', label: '回查时间（选填）', type: 'datetime-local' }]); if (r) await act(d.id, 'transfer', { items: [d.i], reason: r.reason, role: r.role, due: r.due ? C.parseTime(r.due) : null }); },
+    async noneed(d) { const r = await reason('标为无需答', '理由'); if (r) await act(d.id, 'settle', { id: d.i, as: '无需答', reason: r.reason }); },
+    async holditem(d) { const r = await reason('暂缓这个问题'); if (r) await act(d.id, 'holdItem', { id: d.i, reason: r.reason }); },
+    async reopen(d) { const r = await reason('重开这个问题'); if (r) await act(d.id, 'reopen', { id: d.i, reason: r.reason }); },
+    async gone(d) { const r = await reason('原评论已删除', '怎样发现的'); if (r) await act(d.id, 'markGone', r); },
+    async manual(d) {
+      const c = cm(d), w = AI.writable(c), p = new Set(w.map(i => i.persona)).size === 1 ? w[0].persona : 'staff';
+      const r = await form({ title: '自己写回复', fields: [{ id: 'persona', label: '署名', type: 'select', options: Object.entries(C.LABEL), value: p }, { id: 'text', label: '公开文案，身份标识会自动加在开头', type: 'area', required: true }], ok: '保存，等待审核' });
+      if (r) await act(d.id, 'saveDraft', { text: `【${C.LABEL[r.persona]}】` + r.text.replace(/^【[^】]*】/, ''), persona: r.persona, cover: w.map(i => i.id), cites: [] });
+    },
+    async savedraft(d) { await editDraft(d); delete S.F[`e-${d.id}-${d.n}`]; say('已保存为新版本'); render(); },
+    undraft(d) { delete S.F[`e-${d.id}-${d.n}`]; const e = document.activeElement; if (e) e.blur(); render(); },
+    async addcite(d) {
+      const r = await form({ title: '补充依据', intro: '编号在“知识库”里查，讲稿段落也有编号，例如 L3-12。', fields: [{ id: 'id', label: '资料编号', required: true }, { id: 'quote', label: '引用的原文片段（选填）', type: 'area' }] });
+      if (!r) return; const x = dr(d), k = ctx();
+      const s = k.lectures[r.id] ? C.lectureSource(k.lectures[r.id]) : C.usable(k.kb, cm(d), k.now).find(y => y.id === r.id); if (!s) throw new Error('没有这份资料，或者它不能公开引用');
+      await editDraft(d, { cites: x.cites.concat({ id: s.id, ver: s.ver, quote: r.quote, loc: s.loc }) });
+    },
+    async delcite(d) { const x = dr(d), r = await form({ title: '去掉一处依据', fields: [{ id: 'k', label: '选择', type: 'select', options: x.cites.map((y, i) => [String(i), `${y.id} ${(y.quote || '').slice(0, 20)}`]) }] }); if (r) await editDraft(d, { cites: x.cites.filter((_, i) => i !== +r.k) }); },
+    async approve(d) {
+      const c = cm(d), x = dr(d), cover = c.items.filter(i => !C.END.includes(i.status) && i.status !== '待人工').filter(i => { const v = S.F[`v-${d.id}-${d.n}-${i.id}`]; return v != null ? v : x.cover.includes(i.id); }).map(i => i.id);
+      await act(d.id, 'approve', { n: +d.n, cover }); say('已批准。复制文案后回平台手动发布');
+    },
+    async sendback(d) { const r = await reason('退回草稿', '退回原因'); if (r) await act(d.id, 'sendBack', { n: +d.n, reason: r.reason }); },
+    async hold(d) { const r = await reason('暂缓草稿'); if (r) await act(d.id, 'hold', { n: +d.n, reason: r.reason }); },
+    async copy(d) {
+      const c = cm(d), k = ctx(), t = dr(d).text; C.apply('copied', c, { n: +d.n }, k);
+      try { await navigator.clipboard.writeText(t); } catch (e) { throw new Error('浏览器不允许自动复制，请选中文案手动复制'); }
+      await act(d.id, 'copied', { n: +d.n }); say('已复制。发布后回来登记结果');
+    },
+    async posted(d) { const r = await form({ title: '登记已发布', intro: S.env === 'demo' ? '演示环境只登记模拟结果。' : '填写平台上实际显示的文字，登记后还要核验。', fields: [{ id: 'posted', label: '实际发出的文字', type: 'area', value: dr(d).text, required: true }] }); if (r) await act(d.id, 'report', { n: +d.n, status: '待核验', posted: r.posted }); },
+    async unsure(d) { const r = await reason('结果不明', '发生了什么'); if (r) await act(d.id, 'report', { n: +d.n, status: '结果不明', note: r.reason }); },
+    async failed(d) { const r = await reason('确认没发出去', '怎样确认的'); if (r) await act(d.id, 'report', { n: +d.n, status: '失败', note: r.reason }); },
+    async verify(d) { const r = await form({ title: '核验发布结果', fields: [{ id: 'place', label: '确实在原评论下面', type: 'check' }, { id: 'content', label: '平台上的文字与登记的一致', type: 'check' }, { id: 'time', label: '发布时间', type: 'datetime-local', value: local(now()), required: true }], ok: '确认已发布' }); if (r) await act(d.id, 'verify', { n: +d.n, place: r.place, content: r.content, time: C.parseTime(r.time) }); },
+    async qa(d) { const r = await form({ title: '抽审', fields: [{ id: 'k', label: '结论', type: 'select', options: ['切题且有依据', '套话', '漏答', '无依据承诺', '语气不当', '其他'] }] }); if (r) await act(d.id, 'qa', { n: +d.n, ok: r.k === '切题且有依据', tag: r.k }); },
+    claim: d => act(d.id, 'claim', { t: d.t }), accept: d => act(d.id, 'accept', { t: d.t }), ack: d => act(d.id, 'ack', { t: d.t }),
+    async due(d) { const t = cm(d).tasks.find(x => x.id === d.t), r = await form({ title: '设回查时间', fields: [{ id: 'due', label: '回查时间', type: 'datetime-local', value: local(t.due), required: true }, { id: 'next', label: '下一步', value: t.next }] }); if (r) await act(d.id, 'setDue', { t: d.t, due: C.parseTime(r.due), next: r.next }); },
+    async handover(d) { const l = people(cm(d)).filter(m => m.id !== me().id); if (!l.length) throw new Error('没有其他人有经办权限'); const r = await form({ title: '交班', intro: '对方确认之前仍由你负责。', fields: [{ id: 'to', label: '交给', type: 'select', options: l.map(m => [m.id, m.name]) }, { id: 'note', label: '交代的事', type: 'area' }] }); if (r) await act(d.id, 'handover', { t: d.t, to: l.find(m => m.id === r.to), note: r.note }); },
+    async assign(d) { const l = people(cm(d)); if (!l.length) throw new Error('没有人有经办权限'); const r = await form({ title: '指派任务', fields: [{ id: 'to', label: '交给', type: 'select', options: l.map(m => [m.id, m.name]) }] }); if (r) await act(d.id, 'assign', { t: d.t, to: l.find(m => m.id === r.to) }); },
+    async finish(d) {
+      const t = cm(d).tasks.find(x => x.id === d.t), fix = t.kind === '更正';
+      const r = await form({ title: '填写处理结果', fields: [{ id: 'result', label: fix ? '怎样处理的' : '处理结果，退回拟答时会给 AI 参考', type: 'area', required: true }, { id: 'as', label: fix ? '更正结果' : '这个问题接下来', type: 'select', options: fix ? ['已更正', '无需更正', '无法再联系'] : [['待拟答', '资料已补齐，写回复'], ['已解答', '真人已经答复对方'], ['待澄清', '还要再问对方'], ['终止', '终止，不再答复']] }, ...(fix ? [] : [{ id: 'place', label: '真人答复时，写明在哪里答复的' }, { id: 'time', label: '真人答复的时间', type: 'datetime-local' }])] });
+      if (r) await act(d.id, 'finish', { t: d.t, result: r.result, as: r.as, place: C.mask(r.place).text, time: r.time ? C.parseTime(r.time) : null });
+    },
+    async kbnew() { const n = list('kb').map(k => +(k.id.match(/^K(\d+)$/) || [])[1] || 0), r = await kbForm({}); if (r) { const id = 'K' + String(Math.max(0, ...n) + 1).padStart(2, '0'); await saveKb(id, 'propose', Object.assign(kbArgs(r), { id })); } },
+    async kbver(d) { const k = list('kb').find(x => x.id === d.id), r = await kbForm(k.versions[k.versions.length - 1], d.id); if (r) await saveKb(d.id, 'propose', kbArgs(r)); },
+    kbok: d => saveKb(d.id, 'confirm', { ver: +d.n }, `第 ${d.n} 版生效`),
+    async kbno(d) { const r = await reason('退回资料'); if (r) await saveKb(d.id, 'reject', { ver: +d.n, reason: r.reason }, null); },
+    async kboff(d) { const r = await reason('停用资料'); if (r) await saveKb(d.id, 'disable', r, '已停用'); },
+    test: d => runTests(!!d.only), teststop() { S.testing = false; render(); },
+    clock: d => { C.need(ctx(), 'pause'); const t = now() + d.d * 864e5; return setSettings(s => Object.assign(s, { clock: t }), '演示时钟调到 ' + C.fmt(t)); },
+    async pause(d) {
+      C.need(ctx(), 'pause', d.a); const on = (settings().paused || []).includes(d.a);
+      await setSettings(s => { s.paused = (s.paused || []).filter(x => x !== d.a); if (!on) s.paused.push(d.a); return s; }, (on ? '恢复 ' : '暂停 ') + d.a);
+    },
+    async retention() { C.need(ctx(), 'purge'); const r = await form({ title: '留存期限', fields: [{ id: 'n', label: '录入多少天后可以清除', type: 'number', value: settings().retention || 90, required: true }] }); if (!r) return; const n = Math.floor(+r.n); if (!(n > 0)) throw new Error('天数要大于 0'); await setSettings(s => Object.assign(s, { retention: n }), `留存期限设为 ${n} 天`); },
+    async purge() {
+      const l = mineComments().filter(c => !c.purged && c.importedAt + settings().retention * 864e5 <= now());
+      if (!await form({ title: `清除 ${l.length} 条留言的正文`, intro: '原文、草稿和任务说明会永久删除，只保留时间、操作人和状态。这一步不能撤销。', ok: '永久清除', bad: true })) return;
+      for (const c of l) await act(c.id, 'purge'); await audit(`清除 ${l.length} 条到期留言`); say(`已清除 ${l.length} 条`);
+    },
+    async account() {
+      const r = await form({ title: '添加账号', fields: [{ id: 'p', label: '平台', type: 'select', options: C.PLATFORMS }, { id: 'n', label: '账号名称', required: true }] }); if (!r) return;
+      const a = r.p + '/' + r.n.replace(/\//g, ''); await setSettings(s => Object.assign(s, { accounts: [...new Set([...(s.accounts || []), a])] }), '添加账号 ' + a);
+    },
+    async member(d) {
+      const demo = S.env === 'demo'; if (demo) C.need(ctx(), 'members'); else if (!S.owner) throw new C.Denied('只有网页所有者能改成员');
+      let id = d.id, m = members().find(x => x.id === id);
+      if (!id) {
+        const q = await form({ title: '添加成员', intro: '对方要先能打开这个网页，请在网页右上角分享给对方，权限选 Contributor。', fields: [{ id: 'q', label: '搜索姓名', required: true }], ok: '搜索' }); if (!q) return;
+        const hit = S.user ? await S.user.search(q.q) : []; if (!hit.length) throw new Error('没有找到这个人');
+        const p = await form({ title: '选择成员', fields: [{ id: 'id', label: '成员', type: 'select', options: hit.map(x => [x.id, x.name || '未命名']) }] }); if (!p) return;
+        id = p.id; m = members().find(x => x.id === id) || { id, name: (hit.find(x => x.id === id) || {}).name || '', grants: [] };
+      }
+      const g = m.grants[0] || { accounts: ['*'], to: null };
+      const r = await form({ title: '成员权限', fields: [{ id: 'name', label: '在工作台显示的称呼', value: m.name, required: true }, ...Object.entries(C.ROLES).map(([k, v]) => ({ id: 'r_' + k, label: v, type: 'check', value: m.grants.some(x => x.role === k) })), { id: 'acc', label: '账号范围', type: 'select', options: [['*', '全部账号'], ...accounts()], value: g.accounts[0] }, { id: 'to', label: '权限到期（选填）', type: 'datetime-local', value: local(g.to) }] });
+      if (!r) return; const by = me().name, t = now();
+      const grants = Object.keys(C.ROLES).filter(k => r['r_' + k]).map(role => ({ role, accounts: [r.acc], from: null, to: r.to ? C.parseTime(r.to) : null, by, at: t }));
+      if (demo && !list('members').length) for (const x of Demo.MEMBERS) await S.store.mutate('demo', 'members', x.id, null, c => c || C.clone(x));
+      const saved = await S.store.mutate(S.env, 'members', id, null, () => ({ id, name: r.name, grants }));
+      await audit(`${r.name} 的权限改为：${grants.map(x => C.ROLES[x.role]).join('、') || '无'}`); put(S.env, 'members', saved);
+    },
+    async activate() {
+      if (!S.owner) throw new C.Denied('只有网页所有者能启用');
+      const r = await form({ title: '启用正式环境', ok: '启用', fields: [
+        { id: 'name', label: '你在工作台显示的称呼', required: true }, { id: 'dy', label: '抖音账号名称', hint: '没有就留空' }, { id: 'sph', label: '视频号账号名称', hint: '没有就留空' }, { id: 'days', label: '留言原文保留多少天', type: 'number', value: 90 },
+        { id: 'd1', label: '我有权处理这些账号的公开留言', type: 'check' }, { id: 'd2', label: '梅老师同意用讲稿公开回复，并接受“AI小助手”和“AI课代表”这两个署名', type: 'check' },
+        { id: 'd4', label: '每条回复都由真人审核，并在平台逐条手动发布', type: 'check' }, { id: 'd5', label: '同意把去掉昵称和联系方式的留言交给 Claude 拟答，并保存在这个网页的数据库里', type: 'check' }] });
+      if (!r) return; if (!(r.d1 && r.d2 && r.d4 && r.d5)) throw new Error('四项都确认后才能启用');
+      const acc = [r.dy && '抖音/' + r.dy.replace(/\//g, ''), r.sph && '视频号/' + r.sph.replace(/\//g, '')].filter(Boolean); if (!acc.length) throw new Error('至少填写一个账号');
+      const t = Date.now(), m = { id: S.me, name: r.name, grants: Object.keys(C.ROLES).map(role => ({ role, accounts: ['*'], from: null, to: null, by: '网页所有者', at: t })) };
+      put('live', 'members', await S.store.mutate('live', 'members', S.me, null, () => m));
+      await setSettings(s => Object.assign(s, { active: true, accounts: acc, paused: [], retention: Math.max(1, Math.floor(+r.days) || 90), decisions: { by: r.name, at: t, items: ['D01', 'D02', 'D04', 'D05'] } }), '启用正式环境');
+      S.view = 'inbox'; render();
+    },
+  };
+
+  // ---- 事件 ----
+  const working = new Set();
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+    const d = Object.assign({}, b.dataset), k = JSON.stringify(d); if (working.has(k)) return;
+    working.add(k); run(async () => A[d.act](d)).finally(() => working.delete(k));
+  });
+  document.addEventListener('compositionstart', () => composing = true);
+  document.addEventListener('compositionend', e => { composing = false; onInput(e); if (pend) { pend = false; render(); } });
+  let typeT;
+  function onInput(e) {
+    const t = e.target; if (composing || !t.id || t.closest('#modal')) return;
+    if (t.dataset.draft) { S.F[t.id] = t.value; clearTimeout(typeT); typeT = setTimeout(render, 400); }
+    else if (t.dataset.f) { S.flt[t.dataset.f] = t.value; mem.set('flt', S.flt); clearTimeout(typeT); typeT = setTimeout(render, 200); }
+    else if (t.id === 'lecq') { S.lecQ = t.value.trim(); clearTimeout(typeT); typeT = setTimeout(render, 300); }
+    else if (t.dataset.cover) S.F[t.id] = t.checked;
+    else if (t.dataset.r) { S.F[t.id] = t.value; render(); }
+  }
+  document.addEventListener('input', onInput);
+  document.addEventListener('change', e => {
+    if (e.target.id === 'env') { S.env = e.target.value; S.open = null; S.F = {}; S.queue = []; S.errs = {}; S.busy = {}; mem.set('env', S.env); render(); }
+    if (e.target.id === 'who') { S.who = e.target.value; S.F = {}; mem.set('who', S.who); render(); }
+  });
+  document.addEventListener('toggle', e => { if (e.target.id === 'more') S.more = e.target.open; }, true);
+  const route = () => { const v = location.hash.slice(1); S.view = VIEWS[v] ? v : 'inbox'; };
+  window.addEventListener('hashchange', () => { route(); render(); });
+
+  // ---- 启动 ----
+  async function start(saved) {
+    route(); if (saved && saved.F) { S.F = saved.F; S.open = saved.open; }
+    const hot = window.claude && window.claude.hot; if (hot && hot.snapshot) hot.snapshot(() => ({ F: S.F, open: S.open }));
+    render();
+    fetch('lectures.json').then(r => r.json()).then(l => { l.forEach(x => S.lectures[x.id] = x); S.index = C.buildIndex(l); render(); }).catch(() => say('讲稿没有读到，课代表暂时不能引用讲稿', true));
+    if (!window.claude || !window.claude.use) { S.fatal = '请在 claude.ai 里打开这个网页。'; render(); return; }
+    claude.use('sample').then(x => { S.sample = x; render(); });
+    const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+    if (!db) { S.fatal = '读不到数据。请登录 claude.ai 后重新打开；如果是别人分享给你的，请对方确认你的权限。'; render(); return; }
+    S.user = user; if (user) { S.me = await user.id(); S.owner = !!(await user.isOwner()); }
+    S.store = Store.open(db, 'tab-' + Math.random().toString(36).slice(2));
+    for (const env of ['demo', 'live']) {
+      const got = new Set();
+      S.store.watch(env, (name, docs, cached) => {
+        // 自己刚写的版本可能比推送新，保留较新的
+        const old = new Map((S.data[env][name] || []).map(x => [x.id, x]));
+        S.data[env][name] = docs.map(x => { const o = old.get(x.id); return o && o.v > x.v ? o : x; });
+        if (!cached) got.add(name); if (got.size === 6 && !S.ready[env]) S.ready[env] = true;
+        if (env === S.env) render();
+      }, e => { say(explain(e), true); });
+    }
+    setTimeout(() => { if (!S.ready[S.env]) { say('数据还没读到，请检查网络，会继续重试', true); } }, 10000);
+  }
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.ready) hot.ready(start); else start(hot && hot.data);
+}
