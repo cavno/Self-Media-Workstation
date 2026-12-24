@@ -4,7 +4,7 @@
   'use strict';
   const C = root.Core || require('./core.js');
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const NAMES = ['comments', 'kb', 'settings', 'members', 'audit', 'aitests', 'corpus'];
+  const NAMES = ['comments', 'kb', 'settings', 'members', 'audit', 'aitests', 'corpus', 'videos', 'vsubs'];
   // 路径：projects/<项目> 是项目配置；members/<项目>/list 是成员；work/<项目>/… 是日常数据。
   // 前两处由数据库规则限制为网页所有者可写。演示项目的成员放在 work 下，任何人都能试着改。
   const where = (pid, name) => name === 'projects' ? 'projects' : name === 'members' && pid !== 'demo' ? `members/${pid}/list` : `work/${pid}/${name}`;

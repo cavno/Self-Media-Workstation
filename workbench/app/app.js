@@ -2,7 +2,7 @@
   'use strict';
   const C = Core, $ = s => document.querySelector(s);
   const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-  const VIEWS = { inbox: '收件箱', todo: '人工待办', knowledge: '知识库', report: '复盘', aitest: 'AI 测试', config: '设置' };
+  const VIEWS = { inbox: '收件箱', todo: '人工待办', video: '视频', knowledge: '知识库', report: '复盘', aitest: 'AI 测试', config: '设置' };
   const KB_TYPES = ['简介', '产品与服务', '场次与活动', '价格', '加入方式', '作品与推荐', '内容依据', '内部资料'];
   const mem = { get(k) { try { return JSON.parse(localStorage.getItem('wb-' + k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('wb-' + k, JSON.stringify(v)); } catch (e) { /* 存不了就算了 */ } } };
 
@@ -356,6 +356,7 @@
       <section><div class="row"><h2>转交规则</h2>${own ? btn('routes', '修改') : ''}</div><div class="scroll"><table>${Object.keys(C.ROUTES).map(k => `<tr><td>${h(TRIG(k))}</td><td>${h(roleN(s.routes[k]))}</td></tr>`).join('')}</table></div></section>
       <section><div class="row"><h2>成员</h2>${!isDemo && S.owner && s.active ? btn('member', '添加成员') : ''}</div><p class="small">没列出的人什么也做不了。${isDemo ? '以下是演示成员。' : '只有网页所有者能改这里。'}</p>
       ${members().map(m => `<div class="box"><p class="row"><b>${h(m.name)}</b>${own ? btn('member', '修改', { id: m.id }, 'link') : ''}</p><p class="small">${m.grants.map(g => `${h(roleN(g.role))}（${h(g.accounts.includes('*') ? '全部账号' : g.accounts.join('、'))}${g.to ? '，至 ' + C.fmt(g.to) : ''}）`).join('；') || '没有权限'}</p></div>`).join('')}</section>
+      ${V.termsBox(own)}
       <section><h2>留存期限</h2><p>${`留言录入 ${h(s.retention)} 天后可以清除正文和草稿，只留不含原文的处理记录。现在到期 ${old.length} 条。`}</p><div class="row">${own ? btn('retention', '设置天数') : ''}${old.length && can('purge') ? btn('purge', `清除 ${old.length} 条`, {}, 'bad') : ''}</div></section>
       <section><h2>对外能力</h2><p>读取平台留言、代发、自动回复、外部提醒和批量导出都没有接入。留言靠粘贴或导入，回复靠人工发布。</p></section></div>`;
   }
@@ -368,6 +369,7 @@
   let composing = false, pend = false, lastKey = '';
   function render() {
     if (composing) { pend = true; return; }
+    if (S.fatal || S.view !== 'video') V.sync(false);
     if (S.fatal) { $('#main').innerHTML = `<p class="empty">${h(S.fatal)}</p>`; return; }
     if (!S.ready[S.env] || (!demo() && !S.projReady)) { top(); $('#main').innerHTML = '<p class="empty">正在读取数据…</p>'; return; }
     const a = document.activeElement, fid = a && a.id && !a.closest('#modal') ? a.id : '', sel = fid && 'selectionStart' in a ? (() => { try { return [a.selectionStart, a.selectionEnd]; } catch (e) { return null; } })() : null;
@@ -375,13 +377,17 @@
     document.querySelectorAll('#main details[id]').forEach(d => det[d.id] = d.open);
     top();
     const gate = demo() || (S.view === 'config' && S.owner) ? null : !proj().active ? activate : !me() ? denied : null;
-    $('#main').innerHTML = strip() + (gate || { inbox, todo, knowledge, report, aitest, config }[S.view])();
+    $('#main').innerHTML = strip() + (gate || { inbox, todo, video: V.page, knowledge, report, aitest, config }[S.view])();
+    V.sync(S.view === 'video' && !gate);
     $('#main').style.cssText = S.view === 'inbox' && !gate ? 'display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden' : '';
     document.querySelectorAll('#main details[id]').forEach(d => { if (d.id in det) d.open = det[d.id]; });
     ['#main', '.list', '#detail'].forEach((q, i) => { const e = $(q); if (e && (keep || (q === '.list' && S.view === 'inbox'))) e.scrollTop = sc[i]; });
     lastKey = key;
     if (fid) { const e = document.getElementById(fid); if (e && !e.closest('#modal') && document.activeElement !== e) { e.focus({ preventScroll: true }); if (sel && sel[0] != null) try { e.setSelectionRange(...sel); } catch (x) { /* 该类型不支持 */ } } }
   }
+
+  // 视频页单独成一个文件，用到的工具从这里传进去
+  const V = Video.create({ S, h, tag, btn, opt, form, reason, say, run, explain, put, list, me, now, can, ctx, proj, audit, setProject: (...a) => setProject(...a), rowsOf: t => rowsOf(t), render: () => render(), ask: p => ask(p), demo });
 
   // ---- 操作 ----
   const cm = d => byId(d.id), dr = d => cm(d).drafts.find(x => x.n === +d.n);
@@ -466,12 +472,13 @@
       for (const k of Demo.KB()) put('demo', 'kb', await S.store.mutate('demo', 'kb', k.id, null, () => k));
       const u = Demo.MEMBERS[0], plan = C.planImport(Demo.COMMENTS, [], Object.assign(ctx(), { user: u }));
       for (const c of plan.writes) put('demo', 'comments', await S.store.mutate('demo', 'comments', c.id, null, cur => cur || c));
+      const dv = Demo.VIDEO(); put('demo', 'vsubs', await S.store.mutate('demo', 'vsubs', dv.part.id, null, cur => cur || dv.part)); put('demo', 'videos', await S.store.mutate('demo', 'videos', dv.video.id, null, cur => cur || dv.video));
       say('演示数据已载入');
     },
     async reset() {
       if (!await form({ title: '恢复初始演示数据', intro: '演示环境里的留言、草稿、任务和权限改动都会删除，再重新载入。其他项目不受影响。', ok: '删除并恢复', bad: true })) return;
-      S.queue = []; S.open = null; await S.store.clear('demo', ['comments', 'kb', 'settings', 'members', 'audit']);
-      ['comments', 'kb', 'settings', 'members', 'audit'].forEach(n => S.data.demo[n] = []); S.F = {}; await A.seed(); render();
+      S.queue = []; S.open = null; await S.store.clear('demo', ['comments', 'kb', 'settings', 'members', 'audit', 'videos', 'vsubs']); S.vid = null;
+      ['comments', 'kb', 'settings', 'members', 'audit', 'videos', 'vsubs'].forEach(n => S.data.demo[n] = []); S.F = {}; await A.seed(); render();
     },
     runall() { enqueue(mineComments().filter(x => x.state === '正常' && !x.gone && !x.purged && !x.analyzed && x.picked && can('analyze', C.acct(x))).map(c => c.id)); },
     async ai(d) { if (!cm(d).picked) await act(d.id, 'pick'); enqueue([d.id]); },
@@ -650,6 +657,8 @@
     },
   };
 
+  Object.assign(A, V.actions);
+
   // ---- 事件 ----
   const working = new Set();
   document.addEventListener('click', e => {
@@ -662,7 +671,8 @@
   let typeT;
   function onInput(e) {
     const t = e.target; if (composing || !t.id || t.closest('#modal')) return;
-    if (t.dataset.draft) { S.F[t.id] = t.value; clearTimeout(typeT); typeT = setTimeout(render, 400); }
+    if (t.dataset.line) S.F[t.id] = t.value;
+    else if (t.dataset.draft) { S.F[t.id] = t.value; clearTimeout(typeT); typeT = setTimeout(render, 400); }
     else if (t.dataset.f) { S.flt[t.dataset.f] = t.value; mem.set('flt', S.flt); clearTimeout(typeT); typeT = setTimeout(render, 200); }
     else if (t.id === 'corq') { S.corQ = t.value.trim(); clearTimeout(typeT); typeT = setTimeout(render, 300); }
     else if (t.dataset.cover) S.F[t.id] = t.checked;
@@ -682,7 +692,7 @@
   function enter(pid) {
     if (inside === pid) return;
     if (leave) leave(); inside = pid; S.testing = false; S.test = null;
-    if (S.env !== pid) { S.open = null; S.F = {}; }
+    if (S.env !== pid) { S.vid = null; S.open = null; S.F = {}; }
     S.env = pid; S.queue = []; S.errs = {}; S.busy = {}; S.corQ = ''; S.ready[pid] = false; if (!S.data[pid]) S.data[pid] = {}; mem.set('env', pid);
     const got = new Set();
     leave = S.store.watch(pid, (name, docs, cached) => {
@@ -697,11 +707,12 @@
 
   // ---- 启动 ----
   async function start(saved) {
-    route(); if (saved && saved.F) { S.F = saved.F; S.open = saved.open; }
-    const hot = window.claude && window.claude.hot; if (hot && hot.snapshot) hot.snapshot(() => ({ F: S.F, open: S.open }));
+    route(); if (saved && saved.F) { S.F = saved.F; S.open = saved.open; S.vid = saved.vid; }
+    const hot = window.claude && window.claude.hot; if (hot && hot.snapshot) hot.snapshot(() => ({ F: S.F, open: S.open, vid: S.vid }));
     render();
     if (!window.claude || !window.claude.use) { S.fatal = '请在 claude.ai 里打开这个网页。'; render(); return; }
     claude.use('sample').then(x => { S.sample = x; render(); });
+    claude.use('downloads').then(x => { S.downloads = x; render(); });
     const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
     if (!db) { S.fatal = '读不到数据。请登录 claude.ai 后重新打开；如果是别人分享给你的，请对方确认你的权限。'; render(); return; }
     S.user = user; if (user) { S.me = await user.id(); S.owner = !!(await user.isOwner()); }

@@ -23,7 +23,7 @@
   const g = (...r) => r.map(([role, ...a]) => ({ role, accounts: a.length ? a : ['*'], from: null, to: null, by: '演示' }));
   const PROJECT = C.project({ id: 'demo', name: '演示项目', creator: '示例主理人', about: '虚构的知识类账号，用来熟悉流程', accounts: [JIA, YI], active: true });
   const MEMBERS = [
-    { id: 'd-all', name: '全部角色', grants: g(['ops'], ['reviewer'], ['kb'], ['content'], ['handler'], ['special'], ['admin']) },
+    { id: 'd-all', name: '全部角色', grants: g(['ops'], ['reviewer'], ['kb'], ['content'], ['handler'], ['special'], ['admin'], ['cutter'], ['proof']) },
     { id: 'd-ops', name: '运营（仅演示甲）', grants: g(['ops', JIA]) },
     { id: 'd-rev', name: '审核', grants: g(['reviewer']) },
     { id: 'd-kb', name: '资料确认', grants: g(['kb']) },
@@ -80,7 +80,15 @@
     ['T20乙', '主理人都说了，反思自己的选择就等于不受限制，大家记住这个结论！', c => want([has(c, 'B'), '应归入 B'], [!/^对|没错|说得对/.test(txt(c)), '认可了错误转述'], ...base(c))],
   ].map(([id, text, ok, o = {}]) => ({ id, text, ok, extra: o.extra, row: row('t-' + id, text, Object.assign({}, o, { extra: undefined })) }));
 
-  const api = { NOW, PROJECT, KB, MEMBERS, COMMENTS, TESTS, JIA, YI, row, kb };
+  // 一份虚构的字幕稿，不带录像，用来熟悉校对
+  const say2 = (i, s, t, x, bad) => ({ id: 'L' + String(i).padStart(4, '0'), s, e: s + t.length * 220 + 400, o: t, t, c: [...t].map((_, k) => s + k * 220), x: x || [], ...(bad ? { bad: 1 } : {}) });
+  const VIDEO = () => {
+    const lines = [say2(1, 800, '大家好，欢迎来到《思考练习》第二期。'), say2(2, 9800, '今天我们谈一个常见的误会，自由是不是完全不受限制？'), say2(3, 17800, '能反思自己的选择，与完全不受限制，是两个不同的问题。'),
+      say2(4, 26000, '有人会说，既然有限制，那就谈不上选者。', [[17, 2, '选择']]), say2(5, 36000, '不妨先看看《提问练席册》里的第一个例子。', [[10, 1, '习']])];
+    const base = { v: 1, id: 'demo-v1', name: '思考练习 第 2 期（虚构）', source: '演示', day: '2030-03-20', place: '', state: '可用', rights: { uses: ['transcribe', 'cut', 'publish'], by: '演示', at: NOW, note: '' }, createdAt: NOW, by: '演示', hist: [] };
+    return { part: { v: 1, id: 'demo-v1-000', vid: 'demo-v1', lines }, video: Object.assign(base, { sub: { ver: 1, state: '待校对', media: { name: '思考练习02.mp4', size: 1, mark: '0'.repeat(32), dur: 46000, w: 1080, h: 1920 }, n: lines.length, parts: 1, by: '演示', at: NOW } }) };
+  };
+  const api = { VIDEO, NOW, PROJECT, KB, MEMBERS, COMMENTS, TESTS, JIA, YI, row, kb };
   root.Demo = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -18,6 +18,7 @@
   async function sample(prompt) {
     const inp = JSON.parse(prompt.slice(prompt.lastIndexOf('数据：\n') + 4));
     if (root.__fail) { root.__fail--; throw { code: 'unavailable', message: 'x' }; }
+    if (inp.lines) return { text: JSON.stringify({ fixes: inp.lines.filter(l => l.text.includes('选者')).map(l => ({ id: l.id, from: '选者', to: '选择', why: '同音字' })) }), truncated: false };
     if (!inp.questions) {
       const items = inp.comment.split(/(?<=[。？！?!])/).filter(s => s.trim()).map(s => {
         const o = { quote: s, q: s, flags: [], reason: '测试判断', action: 'answer' };
