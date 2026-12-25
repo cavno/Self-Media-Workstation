@@ -96,6 +96,30 @@ test('T24 复制不等于执行；结果不明禁止重发；核实三项后才�
   let d = await full('讲得真好！', k); d = C.apply('approve', d, { n: 1, cover: last(d).cover }, k); d = C.apply('report', d, { n: 1, status: '待核验', posted: '【AI小助手】谢谢，收 88 元。' }, k); assert.ok(last(d).ext.diff); no(() => C.apply('verify', d, { n: 1, place: true, content: true, time: k.now }, K({ user: U['d-h2'] })), /审核人/);
   d = C.apply('verify', d, { n: 1, place: true, content: true, time: k.now }, k); assert.equal(C.openTasks(d)[0].kind, '更正');
 });
+test('T24 确认没发出去以后，可以再发，也可以撤回修改或标为不回复', async () => {
+  const k = K(); let c = await full('讲得真好！', k); c = C.apply('approve', c, { n: 1, cover: last(c).cover }, k); c = C.apply('report', c, { n: 1, status: '失败', note: '评论下面没有看到' }, k);
+  assert.equal(C.currentDraft(c).n, 1); assert.doesNotThrow(() => C.apply('copied', c, { n: 1 }, k));
+  const again = C.apply('verify', C.apply('report', c, { n: 1, status: '待核验', posted: last(c).text }, k), { n: 1, place: true, content: true, time: k.now }, k); assert.equal(C.status(again), '办结');
+  const back = C.apply('sendBack', c, { n: 1, reason: '改一下' }, k); assert.equal(back.items[0].status, '待拟答'); assert.equal(C.currentDraft(C.apply('saveDraft', back, { text: '【AI小助手】谢谢。', persona: 'service', cover: [back.items[0].id] }, k)).n, 2);
+  const skip = C.apply('settle', c, { id: c.items[0].id, as: '无需答', reason: 'x' }, k); assert.equal(C.currentDraft(skip), null); assert.equal(C.status(skip), '办结');
+  const cited = await full('这位是谁？', k), out = C.apply('report', C.apply('approve', cited, { n: 1, cover: last(cited).cover }, k), { n: 1, status: '失败', note: 'x' }, k); C.sweep(out, 'K01', k, 'x'); assert.equal(last(out).state, '失效');
+});
+test('扩展逐条读入：遮蔽、认出重复、带上文，按录入权限拦截', async () => {
+  const k = K(), add = (o, list = [], kk = k) => C.addOne(Object.assign({ acc: Demo.JIA, title: '自由与选择', text: '那这个空间有多大？' }, o), list, kk);
+  const { c } = add({ text: ' 那这个空间有多大？电话 13800000000 ', above: '人有没有自由？\n微信号: abc_12345' });
+  assert.equal(c.state, '正常'); assert.equal(c.account, '演示甲'); assert.equal(c.seenBy, 'd-all'); assert.equal(c.at, k.now); assert.ok(c.picked); assert.ok(!/13800000000|abc_12345/.test(JSON.stringify(c)));
+  assert.equal(add({ text: '那这个空间有多大？电话 13800000000' }, [c]).same, c.id); assert.ok(add({ text: '那这个空间有多大？电话 13800000000', again: true }, [c]).c); assert.ok(add({ text: c.text, title: '另一期' }, [c]).c);
+  assert.equal(add({}, [mk('别的', { work: 'W1' })]).c.work, 'W1'); // 同一标题沿用原来的作品编号
+  for (const [o, re] of [[{ text: ' ' }, /没有读到/], [{ text: '长'.repeat(1001) }, /1000 字/], [{ text: '【AI小助手】谢谢。' }, /不是评论/], [{ title: '' }, /作品标题/], [{ acc: '抖音/别人的' }, /先选账号/]]) no(() => add(o), re);
+  no(() => add({ acc: Demo.YI }, [], K({ user: U['d-ops'] })), /没有权限/); no(() => add({}, [], K({ user: U['d-rev'] })), /没有权限/); no(() => add({}, [], K({ project: Object.assign({}, Demo.PROJECT, { paused: [Demo.JIA] }) })), /已暂停/);
+  let seen = ''; await AI.split(async p => { seen = p; return ask(p); }, c, k, c.above); assert.match(seen, /没有读取，读入于 2030-04-01 10:00/); assert.match(seen, /人有没有自由/);
+  assert.equal(C.checkEnv({ cites: [] }, c, k).parentText, c.above); assert.ok(!/人有没有自由|空间/.test(JSON.stringify(C.apply('purge', c, {}, k))));
+  const s = C.stats([publish(await AI.dry(ask, add({ text: '讲得真好！' }).c, k), K({ now: k.now + 9e4 }))], k.now); assert.deepEqual(s.took, [9e4]); assert.equal(C.median([3, 1, 2]), 2); assert.equal(C.median([1, 2]), 1.5); assert.equal(C.median([]), null);
+});
+test('AI 建议不回复的，人改成要回答以后 AI 才会写', () => {
+  const k = K(), c = C.apply('setItems', mk('👍'), { items: [{ quote: '👍', q: '点赞', intent: 'A', persona: 'service', flags: [], action: 'noreply' }] }, k);
+  assert.equal(AI.writable(c).length, 0); assert.equal(AI.writable(C.apply('editItem', c, { id: c.items[0].id, status: '待拟答' }, k)).length, 1);
+});
 test('批准前每个问题都要有去向', async () => {
   const c = await full('讲得真好！这一期谁讲的？'), k = K(); no(() => C.apply('approve', c, { n: 1, cover: [c.items[0].id] }, k), /去向/);
   const h = C.apply('holdItem', c, { id: c.items[1].id, reason: '等确认' }, k); assert.equal(last(C.apply('approve', h, { n: 1, cover: [c.items[0].id] }, k)).state, '批准');

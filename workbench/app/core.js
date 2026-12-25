@@ -216,6 +216,24 @@
     return { rows: out, count, total: rows.length, writes };
   }
 
+  // 操作人正在平台页面上看着这条评论，浏览器扩展只交来他点了“回复”的这一条。
+  // 来源当场就能确认；平台上的留言时间没有读取，at 记的是读入时间。
+  function addOne(a, existing, ctx) {
+    const P = project(ctx.project), raw = String(a.text || '').trim(), title = mask(a.title).text.slice(0, 200);
+    if (!P.accounts.includes(a.acc)) fail('先选账号');
+    need(ctx, 'import', a.acc);
+    if (!raw) fail('没有读到评论文字');
+    if (raw.length > 1000) fail('超过 1000 字，不像一条评论，没有保存');
+    if (Object.values(P.personas).some(x => raw.startsWith(`【${x.label}】`))) fail('这是已经写好的回复，不是评论');
+    if (!title) fail('先填作品标题');
+    const [platform, ...rest] = a.acc.split('/'), known = existing.find(x => acct(x) === a.acc && x.workTitle === title);
+    const c = newComment({ platform, account: rest.join('/'), work: known ? known.work : title, workTitle: title, text: raw, fresh: '新增', replied: '否' }, ctx.now, ctx, '正常');
+    c.above = mask(a.above).text.slice(0, 1000); c.seenBy = ctx.user.id;
+    c.hist[0].what = '从平台页面读入这一条，操作人点了它的“回复”';
+    const same = !a.again && existing.find(x => !x.purged && acct(x) === a.acc && x.work === c.work && x.text === c.text);
+    return same ? { same: same.id } : { c };
+  }
+
   function revise(c, text, at, ctx) {
     c.revisions.push({ text: c.text, at: c.at, rev: c.rev, replacedAt: ctx.now });
     c.text = text; c.at = at; c.rev++;
@@ -247,7 +265,8 @@
   }
   const overdue = (t, now) => t.status === 'open' && t.due != null && t.due <= now;
   const risky = c => c.items.some(i => !END.includes(i.status) && (i.flags || []).some(f => ['crisis', 'privacy', 'attack', 'injection', 'benefit'].includes(f)));
-  const currentDraft = c => [...c.drafts].reverse().find(d => d.state !== '失效' && !['已核验', '失败', '来源失效'].includes(d.ext.status)) || null;
+  // 没发出去的回复仍是当前这一版，可以再发，也可以撤回修改
+  const currentDraft = c => [...c.drafts].reverse().find(d => d.state !== '失效' && !['已核验', '来源失效'].includes(d.ext.status)) || null;
   // 收件箱排序：有风险、已逾期、待处理在前，同组按收到先后
   function rank(c, now) {
     if (risky(c)) return 0;
@@ -353,7 +372,7 @@
         if (c.tasks.some(t => t.kind === '更正' && t.status === 'open' && t.draft === d.n)) continue;
         const t = openTask(c, ctx, { kind: '更正', items: [], reason: `答复引用的资料 ${kbId} 有变动：${why}`, role: 'reviewer', next: '核对原答复，需要时在平台上更正' });
         t.draft = d.n; hit = true;
-      } else if (d.state !== '失效' && d.ext.status === '未执行') {
+      } else if (d.state !== '失效' && ['未执行', '失败'].includes(d.ext.status)) {
         d.state = '失效'; d.why = `引用的资料 ${kbId} 有变动`;
         c.items.forEach(i => { if (i.status === '待核验' && d.cover.includes(i.id)) i.status = '待拟答'; });
         log(c, ctx, `草稿第 ${d.n} 版失效：${d.why}`); hit = true;
@@ -480,7 +499,7 @@
     const lec = d.cites.map(x => (ctx.corpus || {})[x.id]).filter(Boolean).map(corpusSource);
     const internal = kbActive(ctx.kb || [], ctx.now).filter(k => !k.uses.public);
     const p = (ctx.comments || []).find(x => x.cid && x.cid === c.parent && acct(x) === acct(c) && x.work === c.work);
-    return { sources: all.concat(lec), internal, project: ctx.project, parentText: p ? p.text : '' };
+    return { sources: all.concat(lec), internal, project: ctx.project, parentText: c.above || (p ? p.text : '') };
   }
 
   // ---- 留言上的操作 ----
@@ -542,7 +561,7 @@
       const i = item(c, a.id);
       if (END.includes(i.status)) fail('已办结的问题要先重开');
       ['intent', 'persona', 'q'].forEach(k => { if (a[k]) i[k] = a[k]; });
-      if (a.status && ['待拟答', '待澄清'].includes(a.status) && !taskFor(c, i.id)) i.status = a.status;
+      if (a.status && ['待拟答', '待澄清'].includes(a.status) && !taskFor(c, i.id)) { i.status = a.status; i.suggest = ''; }
       voidDrafts(c, ctx, '问题分类已修改'); log(c, ctx, `修改问题“${i.q}”`); return c;
     },
     addItem(c, a, ctx) {
@@ -595,7 +614,7 @@
     },
     sendBack(c, a, ctx) {
       need(ctx, 'review', acct(c)); const d = draft(c, a.n);
-      if (!['待审', '暂缓', '批准'].includes(d.state) || d.ext.status !== '未执行') fail('这一版现在不能退回');
+      if (!['待审', '暂缓', '批准'].includes(d.state) || !['未执行', '失败'].includes(d.ext.status)) fail('这一版现在不能退回');
       if (!a.reason) fail('请写明退回原因');
       if (d.state === '批准') c.items.forEach(i => { if (i.status === '待核验' && d.cover.includes(i.id)) i.status = '待拟答'; });
       d.state = '退回'; d.why = a.reason; d.reviewer = ctx.user.name; log(c, ctx, `退回第 ${d.n} 版：${a.reason}`); return c;
@@ -615,7 +634,7 @@
       if (END.includes(i.status)) fail('这个问题已经办结');
       if (taskFor(c, i.id)) fail('这个问题有未完成的人工任务，先处理任务');
       i.status = a.as; i.final = a.reason; log(c, ctx, `“${i.q}”标为${a.as}：${a.reason}`);
-      const d = currentDraft(c); if (d && d.ext.status === '未执行' && d.cover.includes(i.id)) voidDrafts(c, ctx, '问题范围有变');
+      const d = currentDraft(c); if (d && ['未执行', '失败'].includes(d.ext.status) && d.cover.includes(i.id)) voidDrafts(c, ctx, '问题范围有变');
       return c;
     },
     reopen(c, a, ctx) {
@@ -632,7 +651,7 @@
       if (d.ext.status !== '未执行' && d.ext.status !== '失败') fail(d.ext.status === '结果不明' ? '上一次处理的结果还不明确，先核实，不能重复发送' : '这一版已经处理过');
       const b = blockers(check(d, c, checkEnv(d, c, ctx)));
       if (b.length) fail('资料有变动，要重新审核：' + b.map(x => x.msg).join('；'));
-      log(c, ctx, `复制第 ${d.n} 版文案`); return c;
+      log(c, ctx, a.fill ? `把第 ${d.n} 版填入平台的回复框` : `复制第 ${d.n} 版文案`); return c;
     },
     report(c, a, ctx) {
       need(ctx, 'ext', acct(c)); const d = draft(c, a.n);
@@ -733,7 +752,7 @@
     purge(c, a, ctx) {
       need(ctx, 'purge', acct(c));
       const wipe = '〔已按保留期清除〕';
-      c.text = wipe; c.workTitle = ''; c.revisions = c.revisions.map(r => ({ rev: r.rev, replacedAt: r.replacedAt })); c.conflicts = []; c.keywords = [];
+      c.text = wipe; c.workTitle = c.above = ''; c.revisions = c.revisions.map(r => ({ rev: r.rev, replacedAt: r.replacedAt })); c.conflicts = []; c.keywords = [];
       c.items.forEach(i => { i.quote = i.q = wipe; i.reason = i.final = i.gap = i.hold = i.human = ''; });
       c.drafts.forEach(d => { d.text = wipe; d.cites = d.cites.map(x => ({ id: x.id, ver: x.ver })); d.notes = []; d.checks = []; d.why = ''; if (d.ext.posted) d.ext.posted = wipe; d.ext.note = ''; delete d.ext.checks; });
       c.tasks.forEach(t => { t.reason = wipe; t.result = t.next = ''; if (t.handover) t.handover.note = ''; if (t.status === 'open') { t.status = 'done'; t.as = '终止'; t.doneAt = ctx.now; } });
@@ -755,7 +774,7 @@
 
   // ---- 统计 ----
   function stats(list, now) {
-    const s = { comments: list.length, closed: 0, due: 0, solved: 0, noNeed: 0, ended: 0, missed: 0, unclaimed: 0, claimed: 0, overdue: 0, qa: 0, qaOk: 0, tags: {}, corrections: 0, edited: 0, approved: 0, unanalyzed: 0 };
+    const s = { comments: list.length, closed: 0, due: 0, solved: 0, noNeed: 0, ended: 0, missed: 0, unclaimed: 0, claimed: 0, overdue: 0, qa: 0, qaOk: 0, tags: {}, corrections: 0, edited: 0, approved: 0, unanalyzed: 0, took: [] };
     for (const c of list) {
       if (status(c) === '办结') s.closed++;
       if (!c.items.length) s.unanalyzed++;
@@ -771,16 +790,18 @@
       for (const x of c.drafts) {
         if (x.qa) { s.qa++; if (x.qa.ok) s.qaOk++; else { const k = x.qa.tag || '其他'; s.tags[k] = (s.tags[k] || 0) + 1; } }
         if (x.state === '批准') { s.approved++; if (x.by !== 'AI') s.edited++; }
+        if (c.seenBy && x.n === 1 && x.ext.status === '已核验') s.took.push(x.ext.postedAt - c.importedAt);
       }
     }
     return s;
   }
   const rate = (a, b) => b ? `${a}/${b}` : '暂无样本';
+  const median = l => { const s = [...l].sort((a, b) => a - b), i = s.length >> 1; return s.length ? s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2 : null; };
 
   const api = {
     PERSONA, INTENT, PLATFORMS, ACTIONS, ROLES, ROUTES, PROJECT, project, label, roleName, RULES, FLAGS, END, CSV_HEAD, Denied, clone, uid, hash, acct, idOf, parseTime, fmt, mask, can, need, visible,
-    parseCSV, planImport, status, openTasks, taskFor, unsettled, overdue, risky, currentDraft, rank, kbState, kbActive, usable, conflicts, kbOps, sweep,
-    norm, has, buildIndex, search, corpusSource, splitCorpus, check, checkEnv, blockers, ops, apply, stats, rate,
+    parseCSV, planImport, addOne, status, openTasks, taskFor, unsettled, overdue, risky, currentDraft, rank, kbState, kbActive, usable, conflicts, kbOps, sweep,
+    norm, has, buildIndex, search, corpusSource, splitCorpus, check, checkEnv, blockers, ops, apply, stats, rate, median,
   };
   root.Core = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "评论回复侧栏",
+  "version": "1.0.0",
+  "description": "在抖音评论页点“回复”，旁边给出 AI 拟答。看过后填进回复框，由你自己点发送。",
+  "minimum_chrome_version": "123",
+  "permissions": ["sidePanel"],
+  "background": { "service_worker": "sw.js" },
+  "action": { "default_title": "打开评论回复侧栏" },
+  "side_panel": { "default_path": "panel.html" },
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
+  "content_scripts": [
+    { "matches": ["https://creator.douyin.com/*"], "js": ["find.js", "page.js"], "run_at": "document_idle" },
+    { "matches": ["https://workbench.invalid/*"], "js": ["bridge.js"], "all_frames": true, "run_at": "document_start" }
+  ]
+}

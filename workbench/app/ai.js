@@ -106,8 +106,11 @@ notes 写给审核人看，不会公开：哪里需要留意，可以带原则�
     return { items, keywords: (Array.isArray(r.keywords) ? r.keywords : []).slice(0, 8).map(k => str(k, 20)) };
   }
 
+  // 扩展逐条读入的评论没有留言时间，照实告诉 AI，免得把“今天”“明天”算错
+  const when = c => c.seenBy ? '没有读取，读入于 ' + C.fmt(c.at) : C.fmt(c.at);
+
   async function split(ask, c, ctx, parentText) {
-    const input = { platform: c.platform, title: c.workTitle || '', parent: parentText || '', time: C.fmt(c.at), comment: c.text };
+    const input = { platform: c.platform, title: c.workTitle || '', parent: parentText || '', time: when(c), comment: c.text };
     return cleanSplit(parse(await ask(splitPrompt(C.project(ctx.project)) + '\n\n数据：\n' + data(input))));
   }
 
@@ -136,7 +139,7 @@ notes 写给审核人看，不会公开：哪里需要留意，可以带原则�
     const past = c.drafts.filter(d => d.ext.status === '已核验').map(d => d.ext.posted || d.text);
     const input = {
       prefix: `【${P.personas[persona].label}】`, onlyPersona: only || '', now: C.fmt(ctx.now), platform: c.platform, title: c.workTitle || '',
-      parent: parentText || '', comment: c.text, commentTime: C.fmt(c.at), alreadyReplied: past,
+      parent: parentText || '', comment: c.text, commentTime: when(c), alreadyReplied: past,
       questions: items.map(i => ({ id: i.id, quote: i.quote, q: i.q, persona: i.persona, needClarify: i.status === '待澄清', flags: i.flags, staffNote: i.human || '' })),
       sources: sources.map(s => ({ id: s.id, type: s.type, persona: s.persona, where: s.loc, until: s.to ? C.fmt(s.to) : '', text: s.body, warn: s.warn || '' })),
       conflicts: clash.map(x => ({ ids: x.ids, about: x.key, differs: x.tokens })),

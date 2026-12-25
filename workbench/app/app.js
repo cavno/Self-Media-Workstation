@@ -47,24 +47,25 @@
     const m = { rate_limited: 'AI 用量暂时到上限，稍后再试', not_granted: '没有得到使用 Claude 的许可，可以先人工填写', quota_exceeded: '存储空间已满，先清除到期内容', resource_exhausted: '操作太频繁，请稍等再试', revoked: '数据连接已断开，请重新打开网页', unavailable: '暂时连不上，请稍后再试' };
     return (e && m[e.code]) || (e && e.message) || '操作没有成功';
   }
+  const refused = e => { if (e && e.code === 'denied' && S.store) S.store.audit(S.env, now(), me() ? me().name : '未授权访客', '被拒绝：' + e.message, true).catch(() => {}); };
   async function run(f) {
     try { return await f(); } catch (e) {
       say(explain(e), true);
-      if (e && e.code === 'denied' && S.store) S.store.audit(S.env, now(), me() ? me().name : '未授权访客', '被拒绝：' + e.message, true).catch(() => {});
-      render(); return undefined;
+      refused(e); render(); return undefined;
     }
   }
   const audit = what => S.store.audit(S.env, now(), me().name, what);
 
-  // 对一条留言执行操作：以屏幕上看到的版本为准
-  async function act(id, op, args, env = S.env) {
-    const seen = S.data[env].comments.find(c => c.id === id);
+  // 对一条留言执行一步或几步操作，几步一起保存：以屏幕上看到的版本为准。参数可以是函数，收到上一步的结果。
+  async function acts(id, steps, env = S.env) {
+    const seen = (S.data[env].comments || []).find(c => c.id === id);
     if (!seen) throw new Error('找不到这条留言');
-    const k = ctx();
-    C.apply(op, seen, args, k); // 先在本地试一遍，不合规则就不去占用租约
-    const next = await S.store.mutate(env, 'comments', id, seen.v, cur => { if (!cur) throw new Error('这条留言已被删除'); return C.apply(op, cur, args, k); });
+    const k = ctx(), go = c => steps.reduce((x, [op, args]) => C.apply(op, x, typeof args === 'function' ? args(x) : args, k), c);
+    go(seen); // 先在本地试一遍，不合规则就不去占用租约
+    const next = await S.store.mutate(env, 'comments', id, seen.v, cur => { if (!cur) throw new Error('这条留言已被删除'); return go(cur); });
     put(env, 'comments', next); return next;
   }
+  const act = (id, op, args, env) => acts(id, [[op, args]], env);
   function put(env, name, doc) {
     const l = S.data[env][name] || (S.data[env][name] = []), i = l.findIndex(x => x.id === doc.id);
     if (i < 0) l.push(doc); else if (l[i].v <= doc.v) l[i] = doc;
@@ -91,18 +92,19 @@
   }
   async function work(id, only) {
     const env = S.env, stay = () => { if (S.env !== env) throw new Error('切换了工作环境，拟答已停止'); };
-    let c = byId(id); const p = parentOf(c), pt = p ? p.text : '';
+    const same = c => { const x = byId(id); if (!x) throw new Error('这条留言已经删除'); if (x.v !== c.v) throw new Error('处理期间这条留言被改过，没有覆盖，请核对后重试'); };
+    let c = byId(id); if (!c) return; const p = parentOf(c), pt = c.above || (p ? p.text : '');
     C.need(ctx(), 'analyze', C.acct(c));
     if (!c.analyzed) {
       S.busy[id] = '正在看懂留言'; render();
       const s = await AI.split(ask, c, ctx(), pt); stay();
-      if (byId(id).v !== c.v) throw new Error('处理期间这条留言被改过，没有覆盖，请核对后重试');
+      same(c);
       c = await act(id, 'setItems', Object.assign({ by: 'AI' }, s));
     }
     if (c.items.some(i => i.flags.includes('crisis') && !C.END.includes(i.status)) || !AI.writable(c).length) return;
     S.busy[id] = '正在写回复'; render();
     const d = await AI.write(ask, c, ctx(), only || null, pt); stay();
-    if (byId(id).v !== c.v) throw new Error('写回复期间有人改过这条留言，没有覆盖，请核对后重试');
+    same(c);
     await act(id, 'saveDraft', d);
   }
 
@@ -194,9 +196,9 @@
     const kids = list('comments').filter(x => x.parent && x.parent === c.cid && C.acct(x) === a);
     const crisis = c.items.some(i => i.flags.includes('crisis') && !C.END.includes(i.status));
     return `<section><div class="row">${btn('back', '返回列表', {}, 'back')}${tag(C.status(c), tone(C.status(c)))}${c.items.length ? tag(`已解答 ${c.items.filter(i => i.status === '已解答').length}/${c.items.length}`) : ''}${c.fresh === '历史' ? tag('历史留言') : ''}</div>
-      ${p ? `<p class="small">回复的上文：${h(p.text)} ${btn('open', '打开', { id: p.id }, 'link')}</p>` : c.parent ? '<p class="small">这是一条追问，上文没有录入。</p>' : ''}
+      ${c.above ? `<p class="small pre">评论页上的上文：\n${h(c.above)}</p>` : p ? `<p class="small">回复的上文：${h(p.text)} ${btn('open', '打开', { id: p.id }, 'link')}</p>` : c.parent ? '<p class="small">这是一条追问，上文没有录入。</p>' : ''}
       <p class="orig">${h(c.text)}</p>
-      <p class="meta">${h(a)} · ${h(c.workTitle || c.work)} · ${C.fmt(c.at)}${c.rev > 1 ? ` · 原文第 ${c.rev} 版` : ''}${c.masked ? ' · 联系方式已遮蔽' : ''}</p>
+      <p class="meta">${h(a)} · ${h(c.workTitle || c.work)} · ${c.seenBy ? '从评论页读入于 ' : ''}${C.fmt(c.at)}${c.rev > 1 ? ` · 原文第 ${c.rev} 版` : ''}${c.masked ? ' · 联系方式已遮蔽' : ''}</p>
       ${kids.map(k => `<p class="small">后续追问：${h(k.text)} ${btn('open', '打开', { id: k.id }, 'link')}</p>`).join('')}
       ${c.revisions.filter(r => r.text).length ? `<details><summary>查看旧原文</summary>${c.revisions.map(r => `<p class="small">第 ${r.rev} 版：${h(r.text)}</p>`).join('')}</details>` : ''}
       ${c.state !== '正常' && !c.purged ? `<div class="box"><h3>先核对来源</h3><p>${h(c.why)}。确认之前不会拟答。</p>${(c.conflicts || []).map(x => `<p class="small">另一份原文：${h(x.text)}</p>`).join('')}<div class="row">${btn('source', '核对来源', { id }, 'go', !can('edit', a))}</div></div>` : ''}
@@ -297,8 +299,8 @@
     const f = S.F['r-from'], t = S.F['r-to'], acc = S.F['r-acc'] || '';
     const base = mineComments().filter(c => (!f || C.fmt(c.importedAt, true) >= f) && (!t || C.fmt(c.importedAt, true) <= t) && (!acc || C.acct(c) === acc));
     const block = (name, l) => {
-      const s = C.stats(l, now());
-      return `<section><h2>${name}</h2>${l.length ? `<div class="big"><div>实质解答<b>${C.rate(s.solved, s.due)}</b>已核验 ÷ 应答问题</div><div>已办结留言<b>${s.closed}</b>共 ${s.comments} 条</div><div class="${s.missed ? 'hot' : ''}">漏接的问题<b>${s.missed}</b>没有草稿也没有任务</div><div class="${s.overdue ? 'hot' : ''}">承诺逾期<b>${s.overdue}</b>未认领 ${s.unclaimed}，处理中 ${s.claimed}</div><div>答复质量<b>${C.rate(s.qaOk, s.qa)}</b>切题且有依据 ÷ 抽审</div><div>AI 原稿直接批准<b>${C.rate(s.approved - s.edited, s.approved)}</b>其余经过人工修改</div></div>
+      const s = C.stats(l, now()), mid = C.median(s.took);
+      return `<section><h2>${name}</h2>${l.length ? `<div class="big"><div>实质解答<b>${C.rate(s.solved, s.due)}</b>已核验 ÷ 应答问题</div><div>已办结留言<b>${s.closed}</b>共 ${s.comments} 条</div><div class="${s.missed ? 'hot' : ''}">漏接的问题<b>${s.missed}</b>没有草稿也没有任务</div><div class="${s.overdue ? 'hot' : ''}">承诺逾期<b>${s.overdue}</b>未认领 ${s.unclaimed}，处理中 ${s.claimed}</div><div>答复质量<b>${C.rate(s.qaOk, s.qa)}</b>切题且有依据 ÷ 抽审</div><div>AI 原稿直接批准<b>${C.rate(s.approved - s.edited, s.approved)}</b>其余经过人工修改</div>${mid == null ? '' : `<div>从读入到发出<b>${mid < 6e4 ? Math.round(mid / 1e3) + ' 秒' : Math.round(mid / 6e4) + ' 分钟'}</b>中位数，用扩展回复的 ${s.took.length} 条</div>`}</div>
       <p class="small">另有无需答 ${s.noNeed} 个、终止 ${s.ended} 个，不计入应答。未分析留言 ${s.unanalyzed} 条。待更正 ${s.corrections} 件。${Object.keys(s.tags).length ? '抽审问题：' + Object.entries(s.tags).map(([k, v]) => h(k) + ' ' + v).join('，') + '。' : ''}</p>` : '<p class="small">暂无样本</p>'}</section>`;
     };
     return `<div class="page"><section><div class="grid"><label>录入日期从<input type="date" id="r-from" data-r="1" value="${h(f)}"></label><label>到<input type="date" id="r-to" data-r="1" value="${h(t)}"></label><label>账号<select id="r-acc" data-r="1">${opt('', '全部账号', acc)}${[...new Set(mineComments().map(C.acct))].map(a => opt(a, a, acc)).join('')}</select></label></div>
@@ -358,7 +360,8 @@
       ${members().map(m => `<div class="box"><p class="row"><b>${h(m.name)}</b>${own ? btn('member', '修改', { id: m.id }, 'link') : ''}</p><p class="small">${m.grants.map(g => `${h(roleN(g.role))}（${h(g.accounts.includes('*') ? '全部账号' : g.accounts.join('、'))}${g.to ? '，至 ' + C.fmt(g.to) : ''}）`).join('；') || '没有权限'}</p></div>`).join('')}</section>
       ${V.termsBox(own)}
       <section><h2>留存期限</h2><p>${`留言录入 ${h(s.retention)} 天后可以清除正文和草稿，只留不含原文的处理记录。现在到期 ${old.length} 条。`}</p><div class="row">${own ? btn('retention', '设置天数') : ''}${old.length && can('purge') ? btn('purge', `清除 ${old.length} 条`, {}, 'bad') : ''}</div></section>
-      <section><h2>对外能力</h2><p>读取平台留言、代发、自动回复、外部提醒和批量导出都没有接入。留言靠粘贴或导入，回复靠人工发布。</p></section></div>`;
+      ${Q.box()}
+      <section><h2>对外能力</h2><p>不批量读取平台留言，不代发，不自动回复，也没有外部提醒和批量导出。留言靠粘贴、导入或用扩展逐条读入，回复都由人在平台上点发送。</p></section></div>`;
   }
   const TRIG = k => ({ gap: '缺少资料', conflict: '资料说法冲突' }[k] || C.FLAGS[k]);
   function activate() {
@@ -368,6 +371,7 @@
 
   let composing = false, pend = false, lastKey = '';
   function render() {
+    Q.tick();
     if (composing) { pend = true; return; }
     if (S.fatal || S.view !== 'video') V.sync(false);
     if (S.fatal) { $('#main').innerHTML = `<p class="empty">${h(S.fatal)}</p>`; return; }
@@ -388,6 +392,9 @@
 
   // 视频页单独成一个文件，用到的工具从这里传进去
   const V = Video.create({ S, h, tag, btn, opt, form, reason, say, run, explain, put, list, me, now, can, ctx, proj, audit, setProject: (...a) => setProject(...a), rowsOf: t => rowsOf(t), render: () => render(), ask: p => ask(p), demo });
+  const seedKb = async () => { for (const k of Demo.KB()) put('demo', 'kb', await S.store.mutate('demo', 'kb', k.id, null, () => k)); };
+  // 浏览器扩展的接口也单独成一个文件
+  const Q = Quick.create({ S, h, btn, acts, put, list, byId, me, now, can, ctx, proj, audit, enter: pid => enter(pid), render: () => render(), enqueue, explain, refused, lab, roleN, srcOf, seedKb });
 
   // ---- 操作 ----
   const cm = d => byId(d.id), dr = d => cm(d).drafts.find(x => x.n === +d.n);
@@ -469,7 +476,7 @@
       autoRun(await doImport(C.parseCSV(src)));
     },
     async seed() {
-      for (const k of Demo.KB()) put('demo', 'kb', await S.store.mutate('demo', 'kb', k.id, null, () => k));
+      await seedKb();
       const u = Demo.MEMBERS[0], plan = C.planImport(Demo.COMMENTS, [], Object.assign(ctx(), { user: u }));
       for (const c of plan.writes) put('demo', 'comments', await S.store.mutate('demo', 'comments', c.id, null, cur => cur || c));
       const dv = Demo.VIDEO(); put('demo', 'vsubs', await S.store.mutate('demo', 'vsubs', dv.part.id, null, cur => cur || dv.part)); put('demo', 'videos', await S.store.mutate('demo', 'videos', dv.video.id, null, cur => cur || dv.video));
@@ -657,7 +664,7 @@
     },
   };
 
-  Object.assign(A, V.actions);
+  Object.assign(A, V.actions, Q.actions);
 
   // ---- 事件 ----
   const working = new Set();
@@ -723,7 +730,7 @@
       if (!cached) { S.projReady = true; if (!demo() && !S.projects.some(p => p.id === S.env)) enter('demo'); }
       render();
     }, e => say(explain(e), true));
-    enter(S.env);
+    enter(S.env); Q.ready();
     setTimeout(() => { if (!S.ready[S.env]) { say('数据还没读到，请检查网络，会继续重试', true); } }, 10000);
   }
   const hot = window.claude && window.claude.hot;
