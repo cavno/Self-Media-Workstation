@@ -27,9 +27,6 @@ jobs:
         run: |
           Invoke-WebRequest https://antigravity.google/cli/install.ps1 -OutFile $env:RUNNER_TEMP/install.ps1
           & $env:RUNNER_TEMP/install.ps1
-          $agy = "$env:LOCALAPPDATA\agy\bin\agy.exe"; $PSNativeCommandUseErrorActionPreference = $false; $ErrorActionPreference = 'Continue'
-          & $agy conversations --help; & $agy conversations clean --help; & $agy conversations list --help
-          exit 0
       - name: 用官方的 agy 走一遍
         if: ${{ !cancelled() }}
         env:

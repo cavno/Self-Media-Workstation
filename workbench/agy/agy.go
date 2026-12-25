@@ -31,6 +31,7 @@ type agy struct {
 	help  string
 	login time.Time
 	plain bool // 模型不接受结果格式的要求，以后不再附上
+	tidy  sync.WaitGroup
 }
 
 func newAgy() *agy {
@@ -60,9 +61,8 @@ func (g *agy) do(ctx context.Context, q *request) (r any, err error) {
 // ---- 找到 agy，看版本、参数和登录 ----
 
 func find() string {
-	name, home := "agy", ""
-	home, _ = os.UserHomeDir()
-	places := []string{filepath.Join(home, ".local/bin"), "/usr/local/bin", "/opt/homebrew/bin"}
+	h, _ := os.UserHomeDir()
+	name, places := "agy", []string{filepath.Join(h, ".local/bin"), "/usr/local/bin", "/opt/homebrew/bin"}
 	if runtime.GOOS == "windows" {
 		name, places = "agy.exe", []string{filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin")}
 	}
@@ -149,8 +149,7 @@ func (g *agy) has(flag string) bool {
 
 // 用自己的密钥而不是账号登录的，登录状态查不出来，当作不知道
 func byKey() bool {
-	home, _ := os.UserHomeDir()
-	b, _ := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
+	b, _ := os.ReadFile(filepath.Join(data(), "settings.json"))
 	var s struct {
 		ModelProvider string `json:"modelProvider"`
 	}
@@ -240,11 +239,10 @@ func settings(work string) map[string]any {
 }
 
 type result struct {
-	Conversation string          `json:"conversation_id"`
-	Status       string          `json:"status"`
-	Response     string          `json:"response"`
-	Error        string          `json:"error"`
-	Data         json.RawMessage `json:"structured_output"`
+	Status   string          `json:"status"`
+	Response string          `json:"response"`
+	Error    string          `json:"error"`
+	Data     json.RawMessage `json:"structured_output"`
 }
 
 func (g *agy) run(ctx context.Context, prompt string, schema json.RawMessage, model string) (any, error) {
@@ -311,6 +309,9 @@ func (g *agy) once(ctx context.Context, prompt string, schema json.RawMessage, m
 	if g.has("--disable-slash-commands") {
 		args = append(args, "--disable-slash-commands")
 	}
+	if g.has("--log-file") {
+		args = append(args, "--log-file", filepath.Join(top, "agy.log"))
+	}
 	if schema != nil {
 		p := filepath.Join(top, "schema.json")
 		if err := os.WriteFile(p, schema, 0o600); err != nil {
@@ -339,12 +340,13 @@ func (g *agy) once(ctx context.Context, prompt string, schema json.RawMessage, m
 	}
 	line, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": prompt}})
 	go func() { in.Write(append(line, '\n')) }() // 不等它读完，免得两头互相等
-	got := listen(out)
+	got, id := listen(out)
 	in.Close()
 	quit := time.AfterFunc(5*time.Second, p.kill) // 有了结果还不退出的，停掉
 	io.Copy(io.Discard, out)
 	p.wait()
 	quit.Stop()
+	g.tidy.Go(func() { g.forget(id) })
 	if tail.seen() {
 		g.mu.Lock()
 		g.login = time.Time{}
@@ -363,22 +365,41 @@ func (g *agy) once(ctx context.Context, prompt string, schema json.RawMessage, m
 	return got, nil
 }
 
-// 一行一件事，读到 result 为止
-func listen(out io.Reader) *result {
+// 一行一件事，读到 result 为止。对话的编号在第一行里
+func listen(out io.Reader) (got *result, id string) {
 	r := bufio.NewReaderSize(out, 64<<10)
 	for {
 		b, err := r.ReadBytes('\n')
 		var m struct {
 			Event  string  `json:"event"`
+			ID     string  `json:"conversation_id"`
 			Result *result `json:"result"`
 		}
-		if json.Unmarshal(b, &m) == nil && m.Event == "result" && m.Result != nil {
-			return m.Result
+		if json.Unmarshal(b, &m) == nil {
+			id = cmp.Or(id, m.ID)
+			if m.Event == "result" && m.Result != nil {
+				return m.Result, id
+			}
 		}
 		if err != nil {
-			return nil
+			return nil, id
 		}
 	}
+}
+
+// agy 会把每次对话存在这台电脑上，里面有评论原文。用完就删掉这一次的，别的不动
+func (g *agy) forget(id string) {
+	if !regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`).MatchString(id) {
+		return
+	}
+	g.ask(context.Background(), 20*time.Second, "conversations", "clean", "--yes", id)
+	os.RemoveAll(filepath.Join(data(), "brain", id))
+}
+
+// agy 放设置和记录的地方
+func data() string {
+	h, _ := os.UserHomeDir()
+	return filepath.Join(h, ".gemini", "antigravity-cli")
 }
 
 // 记下错误输出的最后一段，看见某句话就提醒

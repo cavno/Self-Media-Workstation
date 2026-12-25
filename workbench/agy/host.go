@@ -68,6 +68,7 @@ func serve(in io.Reader, out io.Writer, g *agy) {
 	ctx, stop := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	var mu sync.Mutex
+	defer g.tidy.Wait()
 	defer all.Wait()
 	defer stop()
 	for {
