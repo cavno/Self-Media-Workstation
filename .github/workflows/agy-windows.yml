@@ -2,7 +2,7 @@
 name: Agy 连接程序（Windows）
 on:
   push:
-    paths: ["workbench/agy/**", "workbench/ext/**", "workbench/test/windows.ui.test.js", ".github/workflows/agy-windows.yml"]
+    paths: ["workbench/agy/**", "workbench/ext/**", "workbench/tools/build-ext.js", "workbench/test/windows.ui.test.js", ".github/workflows/agy-windows.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,13 +40,18 @@ jobs:
       - name: 在浏览器里从读入走到发送
         if: ${{ !cancelled() }}
         run: |
-          go build -trimpath -ldflags "-s -w" -o $env:RUNNER_TEMP/setup.exe .
+          # 照人拿到安装包的样子：打成 zip，用资源管理器自带的解压放进一个文件夹
+          node ../tools/build-ext.js https://claude.ai/artifact/00000000-0000-4000-8000-0000000000a1 $env:RUNNER_TEMP/pack.zip
           cd $env:RUNNER_TEMP
           npm install --no-audit --no-fund playwright
           npx playwright install --with-deps chromium
-          mkdir shots
+          mkdir shots, "下载 解压"
+          $shell = New-Object -ComObject Shell.Application
+          $to = (Resolve-Path "下载 解压").Path
+          $shell.NameSpace($to).CopyHere($shell.NameSpace((Resolve-Path pack.zip).Path).Items(), 0x614)
+          Get-ChildItem $to
           $env:NODE_PATH = "$env:RUNNER_TEMP/node_modules"
-          node $env:GITHUB_WORKSPACE/workbench/test/windows.ui.test.js $env:RUNNER_TEMP/setup.exe $env:RUNNER_TEMP/shots
+          node $env:GITHUB_WORKSPACE/workbench/test/windows.ui.test.js $to $env:RUNNER_TEMP/shots
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

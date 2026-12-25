@@ -1,10 +1,10 @@
-// 只在 Windows 测试机上跑：装上连接程序，用官方的 agy，在浏览器里从“读入”走到“发送”。node workbench/test/windows.ui.test.js <编好的安装程序> [截图目录]
+// 只在 Windows 测试机上跑：用解压好的安装包装上连接程序，用官方的 agy，在浏览器里从“读入”走到“发送”。node workbench/test/windows.ui.test.js <解压出来的文件夹> [截图目录]
+// 安装包要用下面这个工作台链接来打
 // 除了模型换成本机的假服务、评论页是练习页，别的都是真的。不登录，也不访问谷歌和抖音。
 const { chromium } = require('playwright'), { execFileSync } = require('child_process'), http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert/strict');
-const Mock = require('./mock.js'), serve = require('./serve.js'), { build, frameOf } = require('../tools/build-ext.js');
+const Mock = require('./mock.js'), serve = require('./serve.js'), { frameOf } = require('../tools/build-ext.js');
 const WB = 'https://claude.ai/artifact/00000000-0000-4000-8000-0000000000a1', FRAME = frameOf(WB), out = process.argv[3], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wbw-'));
-// 照人拿到的样子摆好：一个文件夹里，放着安装程序和“扩展”
-const pack = path.join(dir, '下载 解压'), setup = path.join(pack, '安装.exe'), home = path.join(dir, 'home'), ext = path.join(process.env.LOCALAPPDATA, 'WorkbenchAgy', 'extension'); build(WB, path.join(pack, '扩展')); fs.copyFileSync(process.argv[2], setup);
+const setup = path.join(process.argv[2], '安装.exe'), home = path.join(dir, 'home'), ext = path.join(process.env.LOCALAPPDATA, 'WorkbenchAgy', 'extension'); for (const f of ['先看这里.txt', '扩展/manifest.json']) assert.ok(fs.existsSync(path.join(process.argv[2], f)), '安装包里没有 ' + f);
 fs.mkdirSync(path.join(home, '.gemini', 'antigravity-cli'), { recursive: true }); fs.writeFileSync(path.join(home, '.gemini', 'antigravity-cli', 'settings.json'), '{"modelProvider":"gemini"}');
 
 let broke = false, first = ''; const asked = [];
