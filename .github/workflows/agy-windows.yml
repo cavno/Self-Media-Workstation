@@ -27,6 +27,11 @@ jobs:
         run: |
           Invoke-WebRequest https://antigravity.google/cli/install.ps1 -OutFile $env:RUNNER_TEMP/install.ps1
           & $env:RUNNER_TEMP/install.ps1
+      - name: 安装、使用、卸载
+        if: ${{ !cancelled() }}
+        env:
+          AGY_SETUP: "1"
+        run: go test -run Setup -v ./...
       - name: 用官方的 agy 走一遍
         if: ${{ !cancelled() }}
         env:
