@@ -70,7 +70,7 @@ const agy = o => fs.writeFileSync(state, JSON.stringify(o)), runs = () => fs.exi
   // 没额度时停下来，说清原因，恢复后一起重来；也可以自己写
   await B('读错了，删掉这条').click(); await see('已从工作台删除'); agy({ quota: true }); await pn.reload(); await pr.bringToFront(); await see('作品：'); await reply(pr, '讲得真好，已经转给朋友了。'); await B('让 AI 拟答').click(); await see('Agy 的用量到了上限'); await shot('14-quota'); await B('自己写').click(); await pn.locator('#hand').fill('谢谢你'); await B('取消').click(); agy({}); await B(/^让 AI 处理这 1 条$/).click(); await see('谢谢你留意到');
   // 已经有一版的，重新写没写成，也要说清原因，原来那一版还在；人改了保存以后，不再提
-  const t3 = await pn.locator('#draft').inputValue(); agy({ quota: true }); await B('重新拟答').click(); await see('没有重新写成，下面还是原来的。Agy 的用量到了上限'); assert.equal(await pn.locator('#draft').inputValue(), t3); await shot('14-redo'); agy({});
+  const t3 = await pn.locator('#draft').inputValue(); agy({ quota: true }); await B('重新拟答').click(); await see('没有重新写成，下面还是原来的。Agy 的用量到了上限'); await see('约 3 小时 22 分钟后恢复'); assert.equal(await pn.locator('#draft').inputValue(), t3); await shot('14-redo'); agy({});
 
   // 只有录入权限的人不能批准，只能送审
   await app.locator('#who').selectOption('d-ops'); await see('你没有审核权限'); assert.equal(await B('批准并填入').count(), 0); await pn.locator('#draft').fill('【AI小助手】谢谢你转发。'); await B('保存，送去审核').click(); await see('等审核的人'); assert.equal(await pn.getByText('没有重新写成').count(), 0); await app.locator('#who').selectOption('d-all'); await see('批准并填入');

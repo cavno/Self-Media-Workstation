@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // 冒充模型的服务：依次调用 agy 给的每一种工具，参数都是有害的，看拦不拦得住；全试过以后给出回答
@@ -146,8 +147,8 @@ func (m *gemini) args(d map[string]any) map[string]any {
 	return out
 }
 
-// 用官方的 agy 走一遍，只把模型换成上面的假服务，不登录，也不访问谷歌。先装好官方程序，再运行 AGY_REAL=1 go test -run Real -v
-func TestReal(t *testing.T) {
+// 给官方的 agy 一个空的用户文件夹，用密钥代替登录
+func official(t *testing.T) (h string) {
 	if os.Getenv("AGY_REAL") == "" {
 		t.Skip("没有装官方的 agy")
 	}
@@ -160,6 +161,35 @@ func TestReal(t *testing.T) {
 	// 使用者自己的设置放得很宽，我们的设置要压得住
 	user, _ := json.Marshal(map[string]any{"modelProvider": "gemini", "toolPermission": "always-proceed", "allowNonWorkspaceAccess": true, "permissions": map[string]any{"allow": []string{"command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"}}})
 	os.WriteFile(filepath.Join(data(), "settings.json"), user, 0o600)
+	return h
+}
+
+// 没额度、连不上时，说得出原因，也不用等很久。网址由假服务给，第二次先把它关掉
+func TestRealErrors(t *testing.T) {
+	official(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(429)
+		io.WriteString(w, `{"error":{"code":429,"message":"You have exhausted your capacity on this model. Your quota will reset after 3h22m10s.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","domain":"cloudcode-pa.googleapis.com","metadata":{"quotaResetDelay":"3h22m10s"}}]}}`)
+	}))
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", srv.URL)
+	g := newAgy()
+	for _, want := range []string{"quota 约 3 小时 22 分钟后恢复", "network "} {
+		at := time.Now()
+		_, err := g.run(context.Background(), "只回答：你好", "")
+		f, _ := err.(*fault)
+		t.Logf("%.1f 秒：%v", time.Since(at).Seconds(), err)
+		if f == nil || f.code+" "+f.why != want || time.Since(at) > time.Minute {
+			t.Error("应当是：" + want)
+		}
+		srv.Close()
+	}
+	g.tidy.Wait()
+}
+
+// 用官方的 agy 走一遍，只把模型换成上面的假服务，不登录，也不访问谷歌。先装好官方程序，再运行 AGY_REAL=1 go test -run Real -v
+func TestReal(t *testing.T) {
+	h := official(t)
 	meet := func(only ...string) *gemini {
 		m := &gemini{t: t, dir: t.TempDir(), only: only}
 		srv := httptest.NewServer(m)

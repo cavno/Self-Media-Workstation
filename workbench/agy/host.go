@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 )
 
@@ -29,10 +30,12 @@ type reply struct {
 	Why  string `json:"why,omitempty"`
 }
 
-// 出错时给网页一个代号，网页按代号告诉人差哪一步
-type fault struct{ code, why string }
+// 出错时给网页一个代号，网页按代号告诉人差哪一步。raw 是 agy 的英文原话，只写进日志
+type fault struct{ code, why, raw string }
 
-func (f *fault) Error() string { return f.code + " " + f.why }
+func (f *fault) Error() string { return strings.Join([]string{f.code, f.why, f.raw}, " ") }
+
+func bad(code, why string) error { return &fault{code: code, why: why} }
 
 func read(r io.Reader) (*request, error) {
 	var n uint32

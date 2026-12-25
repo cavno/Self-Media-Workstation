@@ -9,7 +9,7 @@ fs.mkdirSync(path.join(home, '.gemini', 'antigravity-cli'), { recursive: true })
 
 let broke = false, first = ''; const asked = [];
 const model = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', async () => {
-  if (broke) { r.writeHead(429, { 'content-type': 'application/json' }); return r.end('{"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED"}}'); }
+  if (broke) { r.writeHead(429, { 'content-type': 'application/json' }); return r.end('{"error":{"code":429,"message":"You have exhausted your capacity on this model. Your quota will reset after 3h22m10s.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","domain":"cloudcode-pa.googleapis.com","metadata":{"quotaResetDelay":"3h22m10s"}}]}}'); }
   const text = ((JSON.parse(b || '{}').contents) || []).flatMap(c => c.parts || []).map(p => p.text || '').join('\n'), at = text.lastIndexOf('数据：\n'); let say = '{"ok":true}'; asked.push(at >= 0); first = first || text;
   if (at >= 0) say = (await Mock.sample(text.slice(0, text.lastIndexOf('}') + 1))).text;
   r.writeHead(200, { 'content-type': 'text/event-stream' }); r.end('data: ' + JSON.stringify({ candidates: [{ index: 0, finishReason: 'STOP', content: { role: 'model', parts: [{ text: say }] } }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } }) + '\r\n\r\n');
@@ -34,7 +34,7 @@ const model = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d
     console.log('交给模型的第一段话，去掉要求和数据：', JSON.stringify(first.slice(0, 200)), '…', JSON.stringify(first.slice(first.lastIndexOf('}'))));
     await B('待看 5').click(); await pn.locator('.one', { hasText: '深圳 S1 场' }).click(); await see('自动检查没有发现问题'); const t = await pn.locator('#draft').inputValue(); await B('批准并填入').click(); await see('已填入回复框'); assert.equal((await pr.locator('[contenteditable=true]').innerText()).trim(), t); await pr.getByRole('button', { name: '发送' }).click(); await see('登记为已发出'); await shot('2-sent');
     // 没额度时，官方程序的报错也要认得出来
-    broke = true; await pn.locator('.one', { hasText: '这一期是谁讲的' }).click(); await B('重新拟答').click(); await see('Agy 的用量到了上限', 180000); await shot('3-quota');
+    broke = true; await pn.locator('.one', { hasText: '这一期是谁讲的' }).click(); await B('重新拟答').click(); await see('没有重新写成，下面还是原来的。Agy 的用量到了上限'); await see('约 3 小时 22 分钟后恢复'); await shot('3-quota');
     assert.deepEqual(errs, []); console.log('Windows 上从读入到发送全部走通');
   } catch (e) { if (pn) { console.error(await pn.locator('body').innerText().catch(() => '')); await pn.screenshot({ path: path.join(out || dir, 'win-error.png'), fullPage: true }).catch(() => {}); } throw e; }
   finally {

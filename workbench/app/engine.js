@@ -16,13 +16,15 @@
     login: 'Agy 还没有登录。打开终端运行 agy login，用你自己的谷歌账号登录，再点“重新检查”',
     quota: 'Agy 的用量到了上限，过一会儿再试，或者在“设置”里换一个模型',
     network: 'Agy 连不上谷歌的服务，检查网络或代理后再试',
+    busy: '谷歌的服务现在很忙，过一会儿再试',
+    region: '谷歌说你所在的地区或这个账号不能用 Agy。可以在“设置”里改用 Claude',
     timeout: 'Agy 太久没有答完，已经停掉，请重试',
     lost: '和 Agy 连接程序的连接断开了，请重试',
     model: '选定的模型现在不能用，在“设置”里换一个',
   };
   // 遇到这些就停下整个队列：再试也是同样的结果
-  const STOP = ['noext', 'stale', 'nohost', 'forbidden', 'noagy', 'old', 'login', 'quota', 'network', 'model', 'rate_limited', 'not_granted', 'noai'];
-  const err = (code, more) => Object.assign(new Error((HELP[code] || more || 'Agy 没有完成这次任务，请重试') + (HELP[code] && more ? `（${more}）` : '')), { code: code || 'failed' });
+  const STOP = ['noext', 'stale', 'nohost', 'forbidden', 'noagy', 'old', 'login', 'quota', 'network', 'busy', 'region', 'model', 'rate_limited', 'not_granted', 'noai'];
+  const err = (code, more) => Object.assign(new Error((HELP[code] || 'Agy 没有完成这次任务，请重试') + (more ? `（${more}）` : '')), { code: code || 'failed' });
 
   function create({ S, mem, render }) {
     const pref = Object.assign({ from: 'agy', model: '' }, mem.get('ai'));
@@ -74,7 +76,7 @@
         const r = await call('run', { prompt, model: pref.model }, 6 * 6e4, 'timeout');
         return { data: r.text, via: [NAME.agy, r.model || pref.model].filter(Boolean).join(' '), secs: r.secs };
       } catch (e) {
-        if (['login', 'noagy', 'nohost', 'forbidden', 'stale', 'old'].includes(e.code)) { Object.assign(E.agy, { state: 'bad', code: e.code, why: e.message }); render(); }
+        if (['login', 'noagy', 'nohost', 'forbidden', 'stale', 'old', 'region'].includes(e.code)) { Object.assign(E.agy, { state: 'bad', code: e.code, why: e.message }); render(); }
         throw e;
       }
     }

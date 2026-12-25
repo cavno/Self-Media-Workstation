@@ -37,6 +37,7 @@
       if (inp.onlyPersona && q.persona !== inp.onlyPersona) { parts.push('另一部分不由我回答。'); out.push({ id: q.id, status: 'human', gap: '应由另一种身份回答' }); continue; }
       if (q.needClarify) { parts.push('你说的是哪一处推不出来？'); out.push({ id: q.id, status: 'clarify', gap: '不知道指哪一处' }); }
       else if (/谁/.test(q.q) && src.has('K01')) { parts.push('主理人是示例主理人，主讲《思考练习》。'); cites.push({ id: 'K01', quote: '对外称呼是“示例主理人”，主讲栏目《思考练习》' }); out.push({ id: q.id, status: 'answered' }); }
+      else if (/元|费用|多少钱/.test(q.q) && src.has('K04')) { parts.push('S1 的费用还没有公布。'); cites.push({ id: 'K04', quote: '费用、余位和报名入口未公布' }); out.push({ id: q.id, status: 'answered' }); }
       else if (/S1/.test(q.q) && src.has('K04')) { parts.push('4 月 10 日 14 时，地点待定。'); cites.push({ id: 'K04', quote: '地点待定' }); out.push({ id: q.id, status: 'answered' }); }
       else if (/自由|选择/.test(q.q) && src.has('K02')) { parts.push('节目里说，能反思自己的选择和完全不受限制是两回事。'); cites.push({ id: 'K02', quote: '能反思自己的选择，与完全不受限制，是两个不同的问题' }); out.push({ id: q.id, status: 'answered' }); }
       else if (/清楚|好/.test(q.q)) { parts.push('谢谢你留意到这两个概念的区分。'); out.push({ id: q.id, status: 'answered' }); }

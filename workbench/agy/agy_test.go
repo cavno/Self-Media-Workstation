@@ -40,7 +40,7 @@ func fake(args []string) {
 	case slices.Contains(args, "--version"):
 		fmt.Println("1.6.4")
 	case slices.Contains(args, "--help"):
-		fmt.Fprintln(os.Stderr, "Usage of agy.exe:\n  --input-format   Input format\n  --output-format  Output format\n  --disable-slash-commands  x\n  --agent          Agent\n  --model          Model")
+		fmt.Fprintln(os.Stderr, "Usage of agy.exe:\n  --input-format   Input format\n  --output-format  Output format\n  --disable-slash-commands  x\n  --agent          Agent\n  --log-file       Log\n  --model          Model")
 		if os.Getenv("WB_FAKE_AGY") != "old" {
 			fmt.Fprintln(os.Stderr, "  --settings       Settings for this session only")
 		}
@@ -56,17 +56,37 @@ func fake(args []string) {
 		if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
 			fail(1, "bad input")
 		}
+		fmt.Println(`{"event":"init","init":{"agent":"` + has("--agent") + `"}}`)
 		say := func(r map[string]any) {
 			b, _ := json.Marshal(map[string]any{"event": "result", "result": r})
-			fmt.Println(`{"event":"init","init":{"agent":"` + has("--agent") + `"}}`)
 			fmt.Println(string(b))
 			io.Copy(io.Discard, os.Stdin) // 真的 agy 也要等输入关掉才退出
 		}
+		// 没答上来，过一会儿再试
+		again := func(n int, why string) {
+			f, _ := os.Create(has("--log-file"))
+			for i := range n {
+				fmt.Fprintf(f, "I1225 21:46:27.412703     607 machine_generate.go:599] Run: attempt %d failed (%s), retrying in 4s\n", i+1, why)
+				fmt.Println(`{"event":"step_update","step_update":{"state":"DONE","step_type":"error_message"}}`)
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
 		p := in.Message.Content
-		switch {
+		switch { // 几种报错都照抄官方 1.6.4 版的
 		case strings.Contains(p, "没额度"):
-			say(map[string]any{"status": "ERROR", "error": "HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached"})
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, "error: You have exhausted your quota on this model.\nAGY_ERROR: {\"short_error\":\"agent executor error: generating and executing: Error 429, Message: You have exhausted your capacity on this model. Your quota will reset after 3h22m10s., Status: RESOURCE_EXHAUSTED\"}")
+			say(map[string]any{"status": "ERROR", "error": "You have exhausted your quota on this model."})
+			os.Exit(3)
+		case strings.Contains(p, "连不上"):
+			again(3, `doRequest: error sending request: Post "https://x/v1beta": dial tcp 127.0.0.1:60638: connectex: No connection could be made because the target machine actively refused it.`)
+			time.Sleep(time.Minute)
+		case strings.Contains(p, "很忙"):
+			again(8, "Error 503, Message: The model is overloaded. Please try again later., Status: UNAVAILABLE, Details: []")
+			say(map[string]any{"status": "ERROR", "error": "agent executor error: generating and executing: Error 503, Message: The model is overloaded. Please try again later., Status: UNAVAILABLE, Details: []"})
+			os.Exit(3)
+		case strings.Contains(p, "忙过又好了"):
+			again(4, "Error 503, Message: The model is overloaded. Please try again later., Status: UNAVAILABLE, Details: []")
+			say(map[string]any{"status": "SUCCESS", "response": "好了"})
 		case strings.Contains(p, "半路要登录"):
 			fmt.Fprintln(os.Stderr, "Authentication required. Please visit the URL to log in:")
 			time.Sleep(time.Minute)
@@ -233,11 +253,14 @@ func TestRun(t *testing.T) {
 	if x := fmt.Sprint(d["agent"]); !strings.Contains(x, "excludeDefaultComponents: true") || !strings.Contains(x, "tools: []") {
 		t.Fatal("没有去掉工具：" + x)
 	}
-	for p, code := range map[string]string{"没额度": "quota", "半路要登录": "login", "": "failed"} {
+	for p, want := range map[string]string{"没额度": "quota 约 3 小时 22 分钟后恢复", "半路要登录": "login ", "连不上": "network ", "很忙": "busy ", "": "failed 没有内容"} {
 		at := time.Now()
-		if r := b.call("run", task(p)); r.OK || r.Code != code || time.Since(at) > 20*time.Second {
+		if r := b.call("run", task(p)); r.OK || r.Code+" "+r.Why != want || time.Since(at) > 20*time.Second {
 			t.Fatalf("%s %+v", p, r)
 		}
+	}
+	if r := b.call("run", task("忙过又好了")); r.R["text"] != "好了" {
+		t.Fatalf("%+v", r)
 	}
 	a["model"] = "--dangerously-skip-permissions"
 	if r := b.call("run", a); r.Code != "model" {
@@ -278,11 +301,26 @@ func TestStop(t *testing.T) {
 
 func TestExplain(t *testing.T) {
 	for s, code := range map[string]string{
-		"authentication failed or timed out": "login", "HTTP 429 RESOURCE_EXHAUSTED": "quota", "unknown model \"x\"": "model",
-		"dial tcp: lookup x: no such host": "network", "": "failed", "something else": "failed",
+		"authentication failed or timed out":                                    "login",
+		"HTTP 429 RESOURCE_EXHAUSTED":                                           "quota",
+		"unknown model \"x\"":                                                   "model",
+		"Error 404, Message: models/x is not found for API version v1beta":      "model",
+		"dial tcp: lookup x: no such host":                                      "network",
+		"There was a network issue connecting to the server, please try again.": "network",
+		"Error 503, Message: The model is overloaded. Please try again later., Status: UNAVAILABLE, Details: []":                                  "busy",
+		"Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.": "region",
+		"FAILED_PRECONDITION (code 400): User location is not supported for the API use.":                                                         "region",
+		"": "failed", "something else": "failed",
 	} {
-		if f := explain(s).(*fault); f.code != code {
+		if f := explain(s); f.code != code {
 			t.Errorf("%q 归成了 %s", s, f.code)
+		}
+	}
+	for s, want := range map[string]string{
+		"will reset after 3h22m10s.": "约 3 小时 22 分钟后恢复", "Resets in 2h0m5s": "约 2 小时后恢复", "reset after 12m3s,": "约 12 分钟后恢复", "resets in 41.5s.": "不到 1 分钟后恢复", "reset after a while": "", "": "",
+	} {
+		if got := resets(s); got != want {
+			t.Errorf("%q 写成了“%s”", s, got)
 		}
 	}
 }

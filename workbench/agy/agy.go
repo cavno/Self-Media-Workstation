@@ -55,7 +55,7 @@ func (g *agy) do(ctx context.Context, q *request) (r any, err error) {
 	case "run":
 		return g.run(ctx, q.A.Prompt, q.A.Model)
 	}
-	return nil, &fault{"old", "连接程序不认识 " + q.Op}
+	return nil, bad("old", "连接程序不认识 "+q.Op)
 }
 
 // ---- 找到 agy，看版本、参数和登录 ----
@@ -98,7 +98,7 @@ func (g *agy) ask(ctx context.Context, limit time.Duration, args ...string) (out
 	}
 	err = p.wait()
 	if ctx.Err() != nil {
-		return "", "", -1, &fault{"timeout", "agy " + args[0]}
+		return "", "", -1, bad("timeout", "agy "+args[0])
 	}
 	return o.String(), o.String() + "\n" + e.String(), c.ProcessState.ExitCode(), nil
 }
@@ -110,7 +110,7 @@ func (g *agy) locate() error {
 		g.path, g.help = find(), ""
 	}
 	if g.path == "" {
-		return &fault{"noagy", ""}
+		return bad("noagy", "")
 	}
 	return nil
 }
@@ -264,7 +264,7 @@ func (g *agy) run(ctx context.Context, prompt, model string) (any, error) {
 		return nil, errors.New("没有内容")
 	}
 	if len(model) > 0 && !regexp.MustCompile(`^[\w][\w./: ()-]*$`).MatchString(model) {
-		return nil, &fault{"model", model}
+		return nil, bad("model", model)
 	}
 	select {
 	case g.slots <- struct{}{}:
@@ -275,12 +275,12 @@ func (g *agy) run(ctx context.Context, prompt, model string) (any, error) {
 	if miss, err := g.flags(ctx); err != nil {
 		return nil, err
 	} else if len(miss) > 0 {
-		return nil, &fault{"old", "缺少 " + strings.Join(miss, "、")}
+		return nil, bad("old", "缺少 "+strings.Join(miss, "、"))
 	}
 	if in, err := g.signed(ctx); err != nil {
 		return nil, err
 	} else if in == false {
-		return nil, &fault{"login", ""}
+		return nil, bad("login", "")
 	}
 	at := time.Now()
 	r, err := g.once(ctx, prompt, model)
@@ -308,8 +308,9 @@ func (g *agy) once(ctx context.Context, prompt, model string) (*result, error) {
 	if g.has("--disable-slash-commands") {
 		args = append(args, "--disable-slash-commands")
 	}
+	log := filepath.Join(top, "agy.log")
 	if g.has("--log-file") {
-		args = append(args, "--log-file", filepath.Join(top, "agy.log"))
+		args = append(args, "--log-file", log)
 	}
 	if model != "" {
 		args = append(args, "--model", model)
@@ -339,7 +340,16 @@ func (g *agy) once(ctx context.Context, prompt, model string) (*result, error) {
 	if g.echo != nil {
 		from = io.TeeReader(out, g.echo)
 	}
-	got, id := listen(from)
+	// 没答上来时，agy 自己会再试八次，前后两分多钟。忙或者一分钟里问多了，等一等常常就好；连不上的，试过三次就不等了
+	var last *fault
+	got, id := listen(from, func(n int) {
+		if why := missed(log); why != "" {
+			last = explain(why)
+		}
+		if n >= 3 && last != nil && last.code == "network" {
+			stop()
+		}
+	})
 	in.Close()
 	quit := time.AfterFunc(5*time.Second, p.kill) // 有了结果还不退出的，停掉
 	io.Copy(io.Discard, out)
@@ -350,35 +360,57 @@ func (g *agy) once(ctx context.Context, prompt, model string) (*result, error) {
 		g.mu.Lock()
 		g.login = time.Time{}
 		g.mu.Unlock()
-		return nil, &fault{"login", ""}
+		return nil, bad("login", "")
 	}
 	if got == nil {
+		if last != nil {
+			return nil, last
+		}
 		if ctx.Err() != nil {
-			return nil, &fault{"timeout", ""}
+			return nil, bad("timeout", "")
 		}
 		return nil, explain(tail.String())
 	}
 	if got.Status != "SUCCESS" {
-		return nil, explain(cmp.Or(got.Error, tail.String(), got.Status))
+		return nil, explain(got.Error, tail.String(), got.Status)
 	}
 	return got, nil
 }
 
-// 一行一件事，读到 result 为止。对话的编号在第一行里
-func listen(out io.Reader) (got *result, id string) {
-	r := bufio.NewReaderSize(out, 64<<10)
+// agy 每有一次没答上来，就在日志里写一行原因。取最近的一次
+var tries = regexp.MustCompile(`attempt \d+ failed \((.*)\), retrying`)
+
+func missed(log string) string {
+	b, _ := os.ReadFile(log)
+	l := tries.FindAllSubmatch(b, -1)
+	if len(l) == 0 {
+		return ""
+	}
+	return string(l[len(l)-1][1])
+}
+
+// 一行一件事，读到 result 为止。对话的编号在第一行里。每有一次没答上来，就叫一声 miss
+func listen(out io.Reader, miss func(n int)) (got *result, id string) {
+	r, n := bufio.NewReaderSize(out, 64<<10), 0
 	for {
 		b, err := r.ReadBytes('\n')
 		var m struct {
-			Event  string `json:"event"`
-			ID     string `json:"conversation_id"`
-			Init   struct{ Agent string }
+			Event string `json:"event"`
+			ID    string `json:"conversation_id"`
+			Init  struct{ Agent string }
+			Step  struct {
+				Type string `json:"step_type"`
+			} `json:"step_update"`
 			Result *result `json:"result"`
 		}
 		if json.Unmarshal(b, &m) == nil {
 			id = cmp.Or(id, m.ID)
 			if m.Event == "init" && m.Init.Agent != writer {
 				note("agy 没有用上不带工具的设定，只剩禁用这一层")
+			}
+			if m.Step.Type == "error_message" {
+				n++
+				miss(n)
 			}
 			if m.Event == "result" && m.Result != nil {
 				return m.Result, id
@@ -430,26 +462,61 @@ func (t *tail) Write(p []byte) (int, error) {
 func (t *tail) String() string { t.mu.Lock(); defer t.mu.Unlock(); return string(t.b) }
 func (t *tail) seen() bool     { t.mu.Lock(); defer t.mu.Unlock(); return t.yes }
 
-// 把 agy 的英文报错归成几种
+// 把 agy 的英文报错归成几种，从上往下认
 var kinds = []struct {
 	code string
 	re   *regexp.Regexp
 }{
-	{"login", regexp.MustCompile(`(?i)authenticat|sign in|signed in|unauthenticated|\b401\b`)},
+	{"network", regexp.MustCompile(`(?i)dial tcp|no such host|i/o timeout|proxyconnect|tls handshake|connection (refused|reset)|network (issue|is unreachable)`)},
+	{"region", regexp.MustCompile(`(?i)location_not_eligible|eligibility check failed|not eligible|available in your location|location is not supported`)},
+	{"login", regexp.MustCompile(`(?i)authenticat|sign in|signed in|\b401\b`)},
 	{"quota", regexp.MustCompile(`(?i)\b429\b|resource_exhausted|quota|rate limit|usage limit`)},
+	{"busy", regexp.MustCompile(`(?i)overloaded|status: unavailable|\b50[0234]\b`)},
 	{"model", regexp.MustCompile(`(?i)(unknown|invalid|unsupported|unrecognized|no such) model|model .{0,80}(not found|not available|unavailable|not supported|is invalid|unknown)|\b404\b`)},
-	{"network", regexp.MustCompile(`(?i)dial tcp|no such host|connection (refused|reset)|network is|i/o timeout|proxyconnect|tls handshake|unavailable|\b50[234]\b`)},
 }
 
-func explain(s string) error {
-	s = strings.Join(strings.Fields(s), " ")
-	for _, k := range kinds {
-		if k.re.MatchString(s) {
-			return &fault{k.code, clip(s, 200)}
+// 几段原话，前面的先认。都认不出时，把第一段给人看
+func explain(said ...string) *fault {
+	raw := clip(oneLine(strings.Join(said, " ")), 600)
+	for _, s := range said {
+		for _, k := range kinds {
+			if !k.re.MatchString(s) {
+				continue
+			}
+			f := &fault{code: k.code, raw: raw}
+			if k.code == "quota" {
+				f.why = resets(raw)
+			}
+			return f
 		}
 	}
-	return &fault{"failed", clip(cmp.Or(s, "没有给出原因"), 200)}
+	return &fault{code: "failed", why: clip(oneLine(cmp.Or(said...)), 200), raw: raw}
 }
+
+// 额度多久以后恢复，只写在错误输出里
+var after = regexp.MustCompile(`(?i)resets? (?:after|in) ((?:\d+h)?(?:\d+m)?(?:\d+(?:\.\d+)?s)?)`)
+
+func resets(s string) string {
+	m := after.FindStringSubmatch(s)
+	if m == nil {
+		return ""
+	}
+	d, err := time.ParseDuration(m[1])
+	h, n := int(d.Hours()), int(d.Minutes())%60
+	switch {
+	case err != nil:
+		return ""
+	case d < time.Minute:
+		return "不到 1 分钟后恢复"
+	case h == 0:
+		return fmt.Sprintf("约 %d 分钟后恢复", n)
+	case n == 0:
+		return fmt.Sprintf("约 %d 小时后恢复", h)
+	}
+	return fmt.Sprintf("约 %d 小时 %d 分钟后恢复", h, n)
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {

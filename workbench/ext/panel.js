@@ -13,7 +13,7 @@
   // 只记账号和作品标题，按项目分开。评论每次都向工作台要
   let mem = {}; try { mem = JSON.parse(localStorage.getItem('panel')) || {}; } catch (e) { /* 读不到就从头来 */ }
   const keep = () => localStorage.setItem('panel', JSON.stringify(mem));
-  const P = { wb: null, page: null, win: 0, hi: null, env: '', read: null, same: null, cur: '', cards: {}, board: [], tab: 'todo', keys: {}, edits: {}, whole: {}, chk: {}, notes: {}, next: {}, since: {}, doing: '', titleOk: true, sure: '', heads: [], report: null, naming: false };
+  const P = { wb: null, page: null, win: 0, hi: null, env: '', read: null, same: null, cur: '', cards: {}, board: [], tab: 'todo', keys: {}, edits: {}, whole: {}, chk: {}, notes: {}, next: {}, pace: { k: '', at: 0 }, doing: '', titleOk: true, sure: '', heads: [], report: null, naming: false };
   const mine = () => { const k = 'p:' + P.env; return mem[k] || (mem[k] = { acc: '', title: '' }); };
   const title = () => mine().title.replace(/\s+/g, ' ').trim();
   const acc = () => { const l = (P.hi && P.hi.accs) || []; return l.find(x => x.acc === mine().acc) || l.find(x => !x.paused) || l[0]; };
@@ -81,11 +81,11 @@
       if (P.cur) for (const c of await ask('view', { ids: [P.cur] }).catch(() => [])) put(c);
       if (P.page && (!title() || !P.titleOk || P.naming)) P.heads = (await page('heads').catch(() => ({ list: [] }))).list || [];
     }
-    const busy = !!hi && hi.doing > 0;
+    const busy = !!hi && hi.doing > 0, k = busy ? [hi.doing, hi.sorting, hi.writing].join() : ''; if (k !== P.pace.k) P.pace = { k, at: Date.now() };
     if ((hi && (hi.wait || hi.aiWait)) || busy) pollT = setTimeout(sync, busy ? 5000 : 1500);
     if (busy || snap() !== drawn) render();
   }
-  function put(c) { P.cards[c.id] = c; if (c.stage !== 'busy') delete P.since[c.id]; else if (!P.since[c.id]) P.since[c.id] = Date.now(); const i = P.board.findIndex(r => r.id === c.id); if (i >= 0 && P.board[i].stage !== c.stage) P.board[i] = Object.assign({}, P.board[i], { stage: c.stage }); }
+  function put(c) { P.cards[c.id] = c; const i = P.board.findIndex(r => r.id === c.id); if (i >= 0 && P.board[i].stage !== c.stage) P.board[i] = Object.assign({}, P.board[i], { stage: c.stage }); }
   function show(c, key) { put(c); P.cur = c.id; if (key) P.keys[c.id] = key; const g = STAGE[c.stage][2]; if (TABS[g]) P.tab = g; }
   // 一组里的评论，要先办的在前，同一类的排在一起
   const main = r => ['待定', '询问产品与服务', '询问主理人', '讨论内容', '肯定鼓励'].find(k => r.kinds.includes(k)) || '还没归类';
@@ -163,7 +163,9 @@
     }
     return `<section class="reader">${b('scan', n ? '正在读入' : '读入页面上的评论', 'go', '', !title())}${r ? `<p class="small">${x.map(h).join('')}</p>` : `<p class="small">${title() ? `只读${PAGE[P.page.hi]}上已经显示的，要更多就先往下翻。也可以只点某一条的“回复”。` : '先填作品标题。'}</p>`}</section>`;
   }
-  const progress = hi => hi.doing ? `<div class="row small busy"><p class="grow">AI ${[hi.sorting && `正在归类 ${hi.sorting} 条`, hi.writing && `正在写回复 ${hi.writing} 条`, hi.doing - hi.sorting - hi.writing && `还有 ${hi.doing - hi.sorting - hi.writing} 条排队`].filter(Boolean).join('，')}</p>${b('halt', '停下', 'link')}</div>` : '';
+  // 好一阵没有进展，说一声在等什么
+  const slow = hi => Date.now() - P.pace.at < 90000 ? '' : `<p class="small">等得有点久。${hi.aiName === 'Agy' ? '谷歌那边忙的时候，Agy 会自己重试，最多等 5 分钟。' : '去工作台看看，是不是在等你允许使用 AI。'}</p>`;
+  const progress = hi => hi.doing ? `<div class="row small busy"><p class="grow">AI ${[hi.sorting && `正在归类 ${hi.sorting} 条`, hi.writing && `正在写回复 ${hi.writing} 条`, hi.doing - hi.sorting - hi.writing && `还有 ${hi.doing - hi.sorting - hi.writing} 条排队`].filter(Boolean).join('，')}</p>${b('halt', '停下', 'link')}</div>${slow(hi)}` : '';
   function current() {
     const r = P.read, c = P.cards[P.cur];
     if (r) return r.none ? `<section class="now">${box('warn', '点到了“回复”，但没认出评论文字。在页面上选中这条评论的文字，再点下面的按钮。', b('bysel', '用选中的文字'))}</section>` : reading(r);
@@ -185,7 +187,7 @@
     const handOk = () => handText(c).trim() && !(P.chk[id] || []).some(y => y.block), own = P.edits[id] != null && ['error', 'idle', 'noreply'].includes(s);
     let x = '', next = '';
     if (own) x = `${hand()}<div class="row">${b('fill', filling ? '正在填入' : o.review ? '填入回复框' : '保存，送去审核', 'go', id, !handOk())}${b('nowrite', '取消', '', id)}</div>`;
-    else if (s === 'busy') x = `<p>AI ${h(c.busy)}…</p>${Date.now() - (P.since[id] || Date.now()) > 60000 ? box('warn', '等得有点久。去工作台看看，是不是在等你允许使用 AI。', wb('去工作台')) : ''}`;
+    else if (s === 'busy') x = `<p>AI ${h(c.busy)}…</p>`;
     else if (s === 'review') {
       const k = id + ':' + d.n, v = P.edits[k] != null ? P.edits[k] : d.text, l = P.chk[k] || d.checks, dirty = v !== d.text;
       x = `${c.err ? box('warn', `没有重新写成，下面还是原来的。${c.err}`) : ''}${d.state === '退回' && d.why ? `<p class="small">退回原因：${h(d.why)}</p>` : ''}<div><label for="draft">${h(d.label)}的回复，第 ${d.n} 版，<span id="len">${v.length}</span> 字</label><textarea id="draft" data-id="${h(id)}" data-n="${d.n}"${o.edit ? '' : ' readonly'}>${h(v)}</textarea></div>
@@ -218,7 +220,7 @@
   function list() {
     if (!P.board.length) return '';
     const n = t => P.board.filter(r => STAGE[r.stage][2] === t).length, l = rows(P.tab), left = l.filter(r => ['error', 'idle'].includes(r.stage)), why = left.find(r => r.why); let kind = '';
-    const top = P.tab === 'skip' && l.length ? `<div class="row">${b('skipall', `看过了，这 ${l.length} 条都不用回`)}</div>` : P.tab === 'todo' && left.length && P.hi.ai ? box('', `${left.length} 条还没有 AI 的回复${why ? `：${why.why}` : '。'}`, b('redoall', `让 AI 处理这 ${left.length} 条`)) : '';
+    const top = P.tab === 'skip' && l.length ? `<div class="row">${b('skipall', `看过了，这 ${l.length} 条都不用回`)}</div>` : P.tab === 'todo' && left.length && P.hi.ai ? box('', `${left.length} 条还没有 AI 的回复${why ? `：${why.why}` : '。'}`, `<div class="row">${b('redoall', `让 AI 处理这 ${left.length} 条`)}${why ? b('config', 'AI 设置', 'link') : ''}</div>`) : '';
     const none = { todo: P.hi.doing ? 'AI 正在处理，写好的会出现在这里。' : '没有等着看的回复。', hand: '没有待定的评论。AI 归纳不了的、要由人决定的会放在这里。', skip: '没有建议不回复的评论。', done: '还没有处理完的评论。' };
     return `<section class="list"><div class="tabs" role="group" aria-label="分组">${Object.entries(TABS).map(([k, t]) => `<button type="button" data-a="tab" data-id="${k}" aria-pressed="${P.tab === k}"${k === 'hand' && n(k) ? ' class="warn"' : ''}>${t} ${n(k)}</button>`).join('')}</div>${top}
       ${l.map(r => { const k = main(r), t = P.tab !== 'done' && k !== kind ? `<h3>${h(k)}</h3>` : ''; kind = k; return `${t}<button type="button" class="one" data-a="show" data-id="${h(r.id)}"${r.id === P.cur && !P.read ? ' aria-current="true"' : ''}><span class="t">${['review', 'human', 'noreply', 'done'].includes(r.stage) ? '' : mark(r.stage) + ' '}${h(r.text)}</span>${r.why || r.reply ? `<span class="s">${h(r.why || r.reply)}</span>` : ''}</button>`; }).join('') || `<p class="small">${none[P.tab]}</p>`}</section>`;

@@ -13,7 +13,7 @@ const die = (code, s) => { console.error(s); process.exit(code); };
   const deny = JSON.parse(fs.readFileSync(at('--settings'))).permissions.deny; if (!deny.includes('command(*)') || !deny.includes('read_file(*)')) die(1, '没有禁用工具'); const agent = fs.readFileSync(`.agents/agents/${at('--agent')}.md`, 'utf8').includes('tools: []');
   let s = ''; process.stdin.setEncoding('utf8'); for await (const d of process.stdin) { s += d; if (s.includes('\n')) break; }
   const prompt = JSON.parse(s.split('\n')[0]).message.content, say = r => { console.log(JSON.stringify({ event: 'init', conversation_id: 'c1' })); console.log(JSON.stringify({ event: 'result', result: Object.assign({ conversation_id: 'c1', status: 'SUCCESS', response: '', error: '' }, r) })); };
-  if (state().quota) { say({ status: 'ERROR', error: 'HTTP 429 RESOURCE_EXHAUSTED' }); process.exit(1); }
+  if (state().quota) { console.error('AGY_ERROR: {"short_error":"Error 429, Message: Your quota will reset after 3h22m10s., Status: RESOURCE_EXHAUSTED"}'); say({ status: 'ERROR', error: 'You have exhausted your quota on this model.' }); process.exit(3); }
   fs.appendFileSync(file + '.runs', JSON.stringify({ model: has('--model') ? at('--model') : '', agent, chars: prompt.length }) + '\n');
   await new Promise(r => setTimeout(r, 300)); say({ response: (await Mock.sample(prompt)).text });
 })();
