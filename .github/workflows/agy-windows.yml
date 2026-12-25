@@ -1,8 +1,8 @@
-# 在 Windows 上测试连接程序：先用假的 agy，再用官方的 agy（模型换成本机的假服务，不登录）。改到 workbench/agy 时自动运行，也可以手动运行
+# 在 Windows 上测试连接程序和扩展：先用假的 agy，再用官方的 agy（模型换成本机的假服务，不登录）。改到相关文件时自动运行，也可以手动运行
 name: Agy 连接程序（Windows）
 on:
   push:
-    paths: ["workbench/agy/**", ".github/workflows/agy-windows.yml"]
+    paths: ["workbench/agy/**", "workbench/ext/**", "workbench/test/windows.ui.test.js", ".github/workflows/agy-windows.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,3 +37,19 @@ jobs:
         env:
           AGY_REAL: "1"
         run: go test -run Real -v ./...
+      - name: 在浏览器里从读入走到发送
+        if: ${{ !cancelled() }}
+        run: |
+          go build -trimpath -ldflags "-s -w" -o $env:RUNNER_TEMP/setup.exe .
+          cd $env:RUNNER_TEMP
+          npm install --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          mkdir shots
+          $env:NODE_PATH = "$env:RUNNER_TEMP/node_modules"
+          node $env:GITHUB_WORKSPACE/workbench/test/windows.ui.test.js $env:RUNNER_TEMP/setup.exe $env:RUNNER_TEMP/shots
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7

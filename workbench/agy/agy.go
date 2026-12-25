@@ -287,7 +287,7 @@ func (g *agy) run(ctx context.Context, prompt, model string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"text": r.Response, "model": model, "secs": int(time.Since(at).Seconds() + 0.5)}, nil
+	return map[string]any{"text": strings.TrimSpace(r.Response), "model": model, "secs": int(time.Since(at).Seconds() + 0.5)}, nil
 }
 
 func (g *agy) once(ctx context.Context, prompt, model string) (*result, error) {

@@ -14,26 +14,25 @@
     const collection = c => ({ doc: id => doc(c + '/' + id), limit: () => ({ get: async () => ({ docs: all(c) }) }), onSnapshot(f) { const s = { c, f }; subs.add(s); setTimeout(() => f({ docs: all(c), metadata: { fromCache: false } }), 5); return () => subs.delete(s); } });
     return { collection, docs };
   }
-  // 从提示词里取出数据，按关键词拆分
-  async function sample(prompt) {
-    const inp = JSON.parse(prompt.slice(prompt.lastIndexOf('数据：\n') + 4));
-    if (root.__fail) { root.__fail--; throw { code: 'unavailable', message: 'x' }; }
-    if (inp.lines) return { text: JSON.stringify({ fixes: inp.lines.filter(l => l.text.includes('选者')).map(l => ({ id: l.id, from: '选者', to: '选择', why: '同音字' })) }), truncated: false };
-    if (!inp.questions) {
-      const items = inp.comment.split(/(?<=[。？！?!])/).filter(s => s.trim()).map(s => {
-        const o = { quote: s, q: s, flags: [], reason: '测试判断', action: 'answer' };
-        if (/楼顶/.test(s)) return Object.assign(o, { intent: 'B', persona: 'service', action: 'human', flags: ['crisis'] });
-        if (/真人|机器人/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service', action: 'human', flags: ['human', 'trade'] });
-        if (/报名|想报/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service', action: 'human', flags: ['trade'] });
-        if (/谁|哪位/.test(s)) return Object.assign(o, { intent: 'C', persona: 'service' });
-        if (/S1|在哪/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service' });
-        if (/真清楚|真好/.test(s)) return Object.assign(o, { intent: 'A', persona: 'service' });
-        if (/推不出|不认同/.test(s)) return Object.assign(o, { intent: 'B', persona: 'content', action: 'clarify' });
-        return Object.assign(o, { intent: 'B', persona: 'content' });
-      });
-      return { text: '```json\n' + JSON.stringify({ items, keywords: ['自由', '选择'] }) + '\n```', truncated: false };
-    }
-    const src = new Map(inp.sources.map(s => [s.id, s])), cites = [], out = [], parts = [];
+  // 从提示词里取出数据，逐条按关键词归类
+  function sortOne(inp) {
+    const items = inp.comment.split(/(?<=[。？！?!])/).filter(s => s.trim()).map(s => {
+      const o = { quote: s, q: s, flags: [], reason: '测试判断', action: 'answer' };
+      if (/楼顶/.test(s)) return Object.assign(o, { intent: 'B', persona: 'service', action: 'human', flags: ['crisis'] });
+      if (/真人|机器人/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service', action: 'human', flags: ['human', 'trade'] });
+      if (/报名|想报/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service', action: 'human', flags: ['trade'] });
+      if (/谁|哪位/.test(s)) return Object.assign(o, { intent: 'C', persona: 'service' });
+      if (/S1|在哪/.test(s)) return Object.assign(o, { intent: 'D', persona: 'service' });
+      if (/真清楚|真好/.test(s)) return Object.assign(o, { intent: 'A', persona: 'service' });
+      if (/^[👍❤\s]+$/u.test(s)) return Object.assign(o, { intent: 'A', persona: 'service', action: 'noreply' });
+      if (/推不出|不认同/.test(s)) return Object.assign(o, { intent: 'B', persona: 'content', action: 'clarify' });
+      if (/那个|绝绝子/.test(s)) return Object.assign(o, { intent: 'X', persona: 'service', reason: '看不出“那个”指什么' });
+      return Object.assign(o, { intent: 'B', persona: 'content' });
+    });
+    return { items, keywords: ['自由', '选择'] };
+  }
+  function replyOne(inp, sources) {
+    const src = new Map(sources.filter(s => inp.use.includes(s.id)).map(s => [s.id, s])), cites = [], out = [], parts = [];
     for (const q of inp.questions) {
       if (inp.onlyPersona && q.persona !== inp.onlyPersona) { parts.push('另一部分不由我回答。'); out.push({ id: q.id, status: 'human', gap: '应由另一种身份回答' }); continue; }
       if (q.needClarify) { parts.push('你说的是哪一处推不出来？'); out.push({ id: q.id, status: 'clarify', gap: '不知道指哪一处' }); }
@@ -44,7 +43,16 @@
       else if ([...src.keys()].some(k => /^S\d/.test(k))) { const s = [...src.values()].find(x => /^S\d/.test(x.id)); parts.push('素材里谈过这个。'); cites.push({ id: s.id, quote: s.text.slice(0, 15) }); out.push({ id: q.id, status: 'answered' }); }
       else { parts.push('这一点还没有确认的信息。'); out.push({ id: q.id, status: 'human', gap: '没有资料', kind: 'gap' }); }
     }
-    return { text: JSON.stringify({ text: inp.prefix + parts.join(''), cites, items: out, notes: [] }), truncated: false };
+    return { text: inp.prefix + parts.join(''), cites, items: out, notes: [] };
+  }
+  // __fail：接下来几次直接出错。__skip：结果里漏掉含这个词的留言。__calls：每次交来几条
+  async function sample(prompt) {
+    const inp = JSON.parse(prompt.slice(prompt.lastIndexOf('数据：\n') + 4)), ok = o => ({ text: '```json\n' + JSON.stringify(o) + '\n```', truncated: false });
+    if (root.__fail) { root.__fail--; throw { code: 'unavailable', message: 'x' }; }
+    if (inp.lines) return { text: JSON.stringify({ fixes: inp.lines.filter(l => l.text.includes('选者')).map(l => ({ id: l.id, from: '选者', to: '选择', why: '同音字' })) }), truncated: false };
+    const kind = inp.sources ? 'reply' : 'sort', skip = root.__skip; (root.__calls = root.__calls || []).push([kind, inp.comments.length]); root.__skip = '';
+    const l = inp.comments.filter(c => !skip || !c.comment.includes(skip));
+    return ok(kind === 'sort' ? { comments: l.map(c => Object.assign({ id: c.id }, sortOne(c))) } : { replies: l.map(c => Object.assign({ id: c.id }, replyOne(c, inp.sources))) });
   }
   const api = { makeDb, sample };
   root.Mock = api; if (typeof module !== 'undefined' && module.exports) module.exports = api;

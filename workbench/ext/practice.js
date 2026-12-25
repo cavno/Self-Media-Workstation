@@ -1,4 +1,4 @@
-// 练习页：几条虚构的评论，点“回复”和“发送”的过程和评论页差不多，但什么也不会发出去。
+// 练习页：几条虚构的评论，读入、点“回复”和“发送”的过程和评论页差不多，但什么也不会发出去。
 (function () {
   'use strict';
   const DATA = [
@@ -7,16 +7,18 @@
     ['木子', '昨天 20:15', '深圳 S1 场在哪、几点开始？'],
     ['过路人', '昨天 18:02', '这个例子推不出你的结论吧。'],
     ['青石', '昨天 12:40', '别让机器人答，我要找真人退款。'],
+    ['小满', '昨天 09:26', '那个绝绝子，懂的都懂'],
     ['云上', '2天前', 'S1 还是 99 元吗？'],
     ['大树', '2天前', '👍👍👍'],
+    ['阿宁', '3天前', '讲得真好，已经转给朋友了。', [['示例主理人', '3天前', '谢谢你帮忙转发。', null, true]]],
   ];
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   let open = null;
-  function item([name, time, text, kids], top) {
+  function item([name, time, text, kids, own], top) {
     const it = el('div', 'item'), who = el('div', 'who'), ops = el('div', 'ops'), reply = el('span', '', '回复');
-    who.append(el('span', 'name', name), el('span', '', time)); ops.append(el('span', '', '赞'), reply, el('span', '', '举报')); it.append(who, el('div', 'text', text), ops);
+    who.append(el('span', 'name', name), ...(own ? [el('span', 'own', '作者')] : []), el('span', '', time)); ops.append(el('span', '', '赞'), reply, el('span', '', '举报')); it.append(who, el('div', 'text', text), ops);
     const box = el('div', 'kids'); if (!top) it.append(box); (kids || []).forEach(k => box.append(item(k, box)));
-    reply.addEventListener('click', () => { if (open) { const same = open.previousElementSibling === ops; open.remove(); open = null; if (same) return; } open = editor(name, t => (top || box).append(item(['示例主理人', '刚刚', t], top || box))); ops.after(open); open.querySelector('[contenteditable]').focus(); });
+    reply.addEventListener('click', () => { if (open) { const same = open.previousElementSibling === ops; open.remove(); open = null; if (same) return; } open = editor(name, t => (top || box).append(item(['示例主理人', '刚刚', t, null, true], top || box))); ops.after(open); open.querySelector('[contenteditable]').focus(); });
     return it;
   }
   function editor(name, done) {

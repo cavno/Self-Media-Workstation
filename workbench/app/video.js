@@ -41,7 +41,7 @@
       return `<section><h2>校对字幕</h2><progress max="${v.sub.n}" value="${ok}" aria-label="校对进度"></progress><p>已校对 ${ok} 句，还剩 ${left} 句。${L.length < v.sub.n ? '正在读取其余句子…' : ''}</p>
         ${edit ? `<p class="small">点时间听原声，改好后按回车，就会标为已校对并跳到下一句。需要指定断开的位置时，在文字里加一条竖线 |。没有标记的句子也可能有错，每句都要听。</p>` : ''}
         <div class="row"><select id="vonly" aria-label="显示哪些句子" style="width:auto">${opt('', `全部 ${L.length} 句`, st.only)}${opt('left', `没校对的 ${L.filter(l => !K.settled(l)).length} 句`, st.only)}${opt('mark', `有标记的 ${L.filter(K.marked).length} 句`, st.only)}</select>
-        ${edit ? btn('vai', st.ai ? `AI 正在检查 ${st.ai}` : '让 AI 检查错字', { id: v.id }, '', !!st.ai || !S.sample) : ''}</div>
+        ${edit ? btn('vai', st.ai ? `AI 正在检查 ${st.ai}` : '让 AI 检查错字', { id: v.id }, '', !!st.ai || !U.E.any()) : ''}</div>
         ${nav}<div class="items">${P.map(l => row(l, edit)).join('') || '<p class="empty">这里没有句子。</p>'}</div>${nav}</section>
         ${done ? out(v, L) : `<section><h2>确认字幕稿</h2>${left ? `<p>全部校对完才能确认，还剩 ${left} 句。</p>` : '<p>每一句都校对过了。确认后字幕稿会锁定，才能导出。</p>'}<div class="row">${can('v.confirm') ? btn('vconfirm', '确认字幕稿', { id: v.id }, 'go', !!left || L.length < v.sub.n || v.state !== '可用') : '<p class="small">由有“确认字幕稿”权限的角色来确认。</p>'}</div></section>`}`;
     }
@@ -162,7 +162,7 @@
       async vai(d) {
         const v = vid(d.id), env = S.env, P = proj(), L = lines(v).filter(l => !K.settled(l) && !l.off); C.need(ctx(), 'v.edit'); K.allow(v, 'transcribe');
         if (!L.length) throw new Error('没有待校对的句子');
-        if (!await form({ title: '让 AI 检查错字', intro: `会把 ${L.length} 句文字交给 Claude，大约调用 ${Math.ceil(L.length / 40)} 次，用量算在你的账号里。AI 只提建议，要不要改由你决定。`, ok: '开始检查' })) return;
+        if (!await form({ title: '让 AI 检查错字', intro: `会把 ${L.length} 句文字交给 ${U.E.any()}，大约调用 ${Math.ceil(L.length / 40)} 次，用量算在你的账号里。AI 只提建议，要不要改由你决定。`, ok: '开始检查' })) return;
         let n = 0;
         try {
           for (let i = 0; i < L.length; i += 40) {

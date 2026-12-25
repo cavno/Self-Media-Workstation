@@ -7,7 +7,7 @@ const src = fs.readFileSync(path.join(__dirname, '../ext/find.js'), 'utf8');
   const css = '<style>body{margin:0;font:14px sans-serif}.k{margin-left:48px}[class*=item],[class*=act],.r{cursor:pointer}.box,[contenteditable]{min-height:30px;border:1px solid #ccc}</style>';
   const run = async (name, html, sel, nth, want, shape) => {
     await pg.setContent(css + html); await pg.addScriptTag({ content: src }); if (shape) await pg.evaluate(shape, css);
-    const got = await pg.evaluate(([sel, nth]) => { const all = r => [...r.querySelectorAll('*')].flatMap(e => [...(e.matches(sel) ? [e] : []), ...(e.shadowRoot ? all(e.shadowRoot) : [])]), l = all(document), e = l[nth < 0 ? l.length + nth : nth], b = WbFind.button(e); if (!b) return { button: null }; const c = WbFind.comment(b); if (!c || c.submit) return c; const x = WbFind.boxAfter(b); return { text: c.text, sure: c.sure, cut: c.cut, above: WbFind.above(c), box: x ? x.id || x.className : '' }; }, [sel, nth]);
+    const got = await pg.evaluate(([sel, nth]) => { const all = r => [...r.querySelectorAll('*')].flatMap(e => [...(e.matches(sel) ? [e] : []), ...(e.shadowRoot ? all(e.shadowRoot) : [])]), l = all(document), e = l[nth < 0 ? l.length + nth : nth], b = WbFind.button(e); if (!b) return { button: null }; const c = WbFind.comment(b); if (!c || c.submit) return c; const x = WbFind.boxAfter(b); return { text: c.text, sure: c.sure, cut: c.cut, above: WbFind.above(c).text, box: x ? x.id || x.className : '' }; }, [sel, nth]);
     n++; if (want === null) assert.equal(got, null, name); else for (const [k, v] of Object.entries(want)) assert.deepEqual(got && got[k], v, `${name}：${k}，读到的是 ${JSON.stringify(got)}`);
   };
   // 甲：嵌套容器 + 哈希样式名，回复框在操作行后面，楼中楼在主评论容器里
@@ -49,6 +49,27 @@ const src = fs.readFileSync(path.join(__dirname, '../ext/find.js'), 'utf8');
   await run('戊 不是回复', '<div><p>你好</p><button class="r">查看3条回复</button></div>', '.r', 0, { button: null });
   await run('戊 发送按钮', '<div><p>你好</p><span class=r>回复</span><textarea></textarea><span class=r>取消</span><span class=r>0/100</span><button class="r">回复</button></div>', '.r', 3, { submit: true });
   await run('戊 没有文字', '<div><i>3小时前</i><button class="r">回复</button></div>', '.r', 0, null);
+  // 整页一起读：几种版式都要读全，并且分清主评论和楼中楼、昵称和时间
+  const page = async (name, html, want, me, shape) => {
+    await pg.setContent(css + html); await pg.addScriptTag({ content: src }); if (shape) await pg.evaluate(shape, css);
+    const got = await pg.evaluate(me => { const r = WbFind.all(me); return { list: r.list.map(c => [c.nick, c.text, c.time, c.above]), cut: r.cut, unsure: r.unsure, own: r.own, done: r.done, heads: WbFind.heads() }; }, me); n++;
+    for (const [k, v] of Object.entries(want)) assert.deepEqual(got[k], v, `${name}：${k}`);
+  };
+  const five = [['张三', '人有没有自由？', '3小时前', ''], ['李四', '没有吧', '3小时前', '人有没有自由？'], ['王五', '那这个空间有多大？', '3小时前', '人有没有自由？\n没有吧'], ['赵六', '666', '3小时前', ''], ['钱七', '讲得真好[赞][玫瑰]@小明 来看', '3小时前', '']];
+  await page('整页 甲', J, { list: five, cut: 0, unsure: 0, own: 0, done: 0, heads: ['自由与选择'] }); await page('整页 影子', J, { list: five }, '', whole); await page('整页 每条影子', J, { list: five }, '', each);
+  await page('整页 乙', Y, { list: [['张三', '自由就是不受限制吗？', '12-24 10:20', ''], ['李四', '好看', '12-24 10:20', '自由就是不受限制吗？'], ['王五', '第一段第二段', '12-24 10:20', '']], unsure: 0 });
+  await page('整页 丙', B, { list: [['张三', 'S1 场几点开始？', '昨天 12:30', ''], ['李四', '我也想知道', '刚刚', 'S1 场几点开始？']], unsure: 1 });
+  await page('整页 丁', D, { list: [['张三', '第一段话。\n第二段话，\n第三段。', '2030-04-01 08:10', '']], cut: 1 });
+  // 主理人回过的不再读：有“作者”标记的、署名开头的、昵称和账号一样的；标着“作者回复过”的也算。最后一次回复以后的追问照样读
+  const own = jia({ n: '主理人</div><div>作者', x: '谢谢' }), signed = jia({ n: '小号', x: '【AI小助手】谢谢你' });
+  const talk = who => jia({ n: '甲', x: '第一问', kids: jia({ n: '乙', x: '我也想问' }) + who + jia({ n: '甲', x: '那第二问呢？' }) }), left = [['甲', '那第二问呢？', '3小时前', '第一问\n我也想问\n谢谢'], ['丁', '新的', '3小时前', '']], rest = jia({ n: '丁', x: '新的' });
+  await page('整页 作者标记', talk(own) + rest, { list: left, own: 1, done: 2 }); await page('整页 账号昵称', talk(jia({ n: '小号', x: '谢谢' })) + rest, { list: left, own: 1, done: 2 }, '小号');
+  await page('整页 署名开头', talk(signed) + jia({ n: '小号', x: '置顶：欢迎提问' }) + rest, { list: [['甲', '那第二问呢？', '3小时前', '第一问\n我也想问\n【AI小助手】谢谢你'], left[1]], own: 2, done: 2 });
+  await page('整页 作者回复过', jia({ n: '甲', x: '问过的', loc: '广东</span><span>作者回复过' }) + rest, { list: [left[1]], done: 1 });
+  // 导航里的“回复”、藏着的另一个列表、只有图片的评论，都不能当成评论；鼠标移上去才显示“回复”的照样要读
+  const tabs = '<nav><h3>互动管理</h3><span>内容管理</span><span class="r">全部</span><span class="r">评论</span><span class="r">回复</span></nav>', hid = `<div style="display:none">${jia({ n: '戊', x: '藏着的' })}</div>`;
+  await page('整页 杂项', tabs + hid + jia({ n: '甲', x: '看得见的' }) + jia({ n: '己', x: '<img src="data:,">' }) + rest, { list: [['甲', '看得见的', '3小时前', ''], left[1]], unsure: 1 });
+  await page('整页 悬停', '<style>.ops-WF{display:none}</style>' + J, { list: five }); await page('整页 空', '<p>还没有评论</p>', { list: [], unsure: 0, heads: [] });
   // 数一条评论下面有没有出现某段回复，用来登记“已发出”
   await pg.setContent(css + J); await pg.addScriptTag({ content: src });
   assert.deepEqual(await pg.evaluate(() => {

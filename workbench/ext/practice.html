@@ -10,7 +10,7 @@
 main{max-width:760px;margin:0 auto;padding:20px 18px 80px;display:grid;gap:18px}h1,p,ol{margin:0}h1{font-size:22px}
 .tip{background:var(--warnbg);color:var(--warn);padding:12px 16px;border-radius:10px;display:grid;gap:6px}.tip ol{padding-left:22px}
 .work{border:1px solid var(--line);border-radius:10px;padding:12px 16px;background:var(--panel)}.work b{font-size:18px}.dim{color:var(--mute);font-size:14px}
-.item{padding:14px 0;border-top:1px solid var(--line)}.kids{margin-left:40px}.who{font-size:14px;color:var(--mute);display:flex;gap:10px}.text{font-size:17px;margin:3px 0;overflow-wrap:anywhere}
+.item{padding:14px 0;border-top:1px solid var(--line)}.kids{margin-left:40px}.who{font-size:14px;color:var(--mute);display:flex;gap:10px}.own{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:0 6px;font-size:12px}.text{font-size:17px;margin:3px 0;overflow-wrap:anywhere}
 .ops{display:flex;gap:18px;font-size:14px;color:var(--mute)}.ops span{cursor:pointer;padding:3px 0}.ops span:hover{color:var(--act)}
 .editor{margin-top:8px;border:1px solid var(--act);border-radius:8px;padding:10px;display:grid;gap:8px}.editor [contenteditable]{min-height:48px;outline:0;overflow-wrap:anywhere}.editor [contenteditable]:empty::before{content:attr(data-tip);color:var(--mute)}
 .bar{display:flex;gap:12px;align-items:center;justify-content:flex-end;font-size:14px;color:var(--mute)}button{font:inherit;min-height:36px;padding:4px 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}.send{background:var(--act);color:var(--on);border-color:var(--act)}button:disabled{opacity:.45;cursor:not-allowed}
@@ -19,7 +19,7 @@ main{max-width:760px;margin:0 auto;padding:20px 18px 80px;display:grid;gap:18px}
 <body>
 <main>
 <h1>练习页</h1>
-<div class="tip"><p>评论全部虚构。点“发送”只会显示在这一页，不会发到任何平台。</p><ol><li>工作台切到演示项目，并保持打开。</li><li>用鼠标选中下面的作品标题，在侧栏点“用页面上选中的文字”。</li><li>点某条评论的“回复”，在侧栏看拟答，再点“批准并填入”。</li><li>回到这里看一遍，自己点“发送”。</li></ol></div>
+<div class="tip"><p>评论全部虚构。点“发送”只会显示在这一页，不会发到任何平台。</p><ol><li>工作台切到演示项目，并保持打开。</li><li>在侧栏点作品标题“自由与选择”，再点“读入页面上的评论”。</li><li>等 AI 归好类、写好回复，在侧栏点开一条看一遍，再点“批准并填入”。</li><li>回到这里，自己点“发送”。</li><li>“待定”里的，AI 归纳不了，由你来写。</li></ol></div>
 <div class="work"><p class="dim">正在看这个作品的评论</p><p><b>自由与选择</b></p></div>
 <div id="list"></div>
 </main>

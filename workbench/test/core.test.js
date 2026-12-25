@@ -179,7 +179,48 @@ test('项目规则：署名、字数、不建议的说法和冒充检查都随�
   assert.deepEqual(AI.judge('thanks', c), []); assert.ok(AI.judge('human', c).length);
 });
 test('AI 返回格式异常时报错，漏写身份时补上', async () => {
-  assert.throws(() => AI.parse('抱歉'), /没有返回/); assert.throws(() => AI.cleanSplit({ items: [] }), /没有拆出/);
+  assert.throws(() => AI.parse('抱歉'), /没有返回/); assert.throws(() => AI.parse('{"a":'), /没有返回/); assert.throws(() => AI.parse('{"a":}'), /格式不对/); assert.deepEqual(AI.parse('[说明] 结果：{"a":1} 完'), { a: 1 }); assert.deepEqual(AI.parse('```json\n[{"a":1},{"a":2}]\n```'), [{ a: 1 }, { a: 2 }]);
+  await assert.rejects(AI.write(async () => '{"text":" ","items":[]}', C.apply('setItems', mk('讲得真好！'), { items: [{ quote: '', q: '夸奖', intent: 'A', persona: 'service', flags: [], action: 'answer' }] }, K()), K()), /没有写出回复/);
   const c = C.apply('setItems', mk('讲得真好！'), { items: [{ quote: '讲得真好！', q: '夸奖', intent: 'A', persona: 'service', flags: [], action: 'answer' }] }, K());
   const w = await AI.write(async () => '{"text":"谢谢你","items":[]}', c, K()); assert.equal(w.text, '【AI小助手】谢谢你'); assert.equal(w.gaps[0].status, 'human');
+});
+test('成批归类和拟答：一次问完，资料只给一份，结果各归各', async () => {
+  const k = K(), l = ['这位是谁？', '深圳 S1 场在哪、几点开始？', '自由就是不受限制吗？', '👍👍👍', '那个绝绝子', '我想报名。'].map(t => mk(t)); globalThis.__calls = [];
+  let sent = ''; const out = await AI.dryAll(async (p, o) => { if (o.kind === 'reply') sent = p; return ask(p); }, l, k), at = i => out.get(l[i].id);
+  assert.deepEqual(globalThis.__calls, [['sort', 6], ['reply', 3]]); assert.match(last(at(0)).text, /示例主理人/); assert.deepEqual(last(at(1)).cites.map(x => x.id), ['K04']); assert.deepEqual(last(at(2)).cites.map(x => x.id), ['K02']);
+  const d = JSON.parse(sent.slice(sent.lastIndexOf('数据：\n') + 4)); assert.equal(new Set(d.sources.map(s => s.id)).size, d.sources.length); assert.ok(d.comments[0].use.includes('K01') && !d.comments[0].use.includes('K02') && d.comments[2].use.includes('K02'));
+  assert.equal(at(3).items[0].suggest, 'noreply'); assert.equal(at(3).drafts.length, 0); assert.equal(C.openTasks(at(5))[0].role, 'handler');
+  const x = at(4); assert.equal(x.items[0].intent, 'X'); assert.deepEqual(x.items[0].flags, ['unsure']); assert.equal(x.items[0].status, '待人工'); assert.equal(x.drafts.length, 0); assert.match(C.openTasks(x)[0].reason, /归纳不了.*那个/); assert.equal(C.stats([x], k.now).unsure, 1);
+});
+test('成批处理：漏掉的补问一次，读不懂的对半拆开再试，连不上就停', async () => {
+  const k = K(), l = ['这位是谁？', '讲得真好！', '自由就是不受限制吗？', '这一期谁讲的？'].map(t => mk(t)), rows = l.map(c => ({ c })); globalThis.__calls = []; globalThis.__skip = '真好';
+  let r = await AI.sort(ask, rows, k); assert.deepEqual(globalThis.__calls, [['sort', 4], ['sort', 1]]); assert.equal(r.get(l[1].id).items[0].intent, 'A');
+  let n = 0; r = await AI.sort(async p => { n++; const m = JSON.parse(p.slice(p.lastIndexOf('数据：\n') + 4)).comments; return m.some(c => /自由/.test(c.comment)) ? '{"comments":[' : ask(p); }, rows, k);
+  assert.equal(n, 5); assert.ok(r.get(l[2].id) instanceof Error); assert.equal(l.filter(c => !(r.get(c.id) instanceof Error)).length, 3);
+  await assert.rejects(AI.sort(async () => { throw Object.assign(new Error('没额度'), { code: 'rate_limited' }); }, rows, k), /没额度/);
+  assert.deepEqual(AI.cleanSplit({ items: [] }).items.map(i => [i.intent, i.action, i.flags]), [['X', 'human', ['unsure']]]); assert.deepEqual(AI.cleanSplit({ items: [{ q: '某事', intent: '其他', action: 'answer' }] }).items.map(i => [i.intent, i.action]), [['X', 'human']]);
+});
+test('待定的由真人接下来写：署名是工作人员，数字只提醒不拦，发出后算已解答；也可以决定不回', async () => {
+  const k = K(), c = await full('那个绝绝子'), own = (text, o) => C.apply('saveDraft', C.apply('take', c, { as: '待拟答', result: '真人写回复：' + text }, k), Object.assign({ text: '【工作人员】' + text, persona: 'staff', cover: c.items.map(i => i.id), cites: [] }, o), k);
+  const w = own('你说的是第 7 分钟那个例子吧？'); assert.equal(C.openTasks(w).length, 0); assert.equal(w.tasks[0].doneBy, '全部角色'); assert.deepEqual(C.blockers(last(w).checks), []); assert.ok(last(w).checks.some(x => /再核对/.test(x.msg)));
+  assert.ok(C.blockers(own('请加微信 abc_12345').drafts[0].checks).length); assert.ok(C.blockers(own('好', { text: '好' }).drafts[0].checks).some(x => /【工作人员】/.test(x.msg)));
+  assert.equal(C.status(publish(w, k)), '办结'); assert.equal(C.stats([publish(w, k)], k.now).unsureDone, 1);
+  const s = C.apply('take', c, { as: '终止', result: '决定不回复' }, k); assert.equal(C.status(s), '办结'); assert.match(s.items[0].final, /决定不回复/);
+  const g = C.apply('take', C.apply('saveDraft', c, { text: '【AI小助手】这一点还没有确认的信息。', persona: 'service', cover: [], cites: [] }, k), { as: '终止', result: '决定不回复' }, k); assert.equal(C.status(g), '办结'); assert.equal(C.currentDraft(g), null, '用不上的草稿不该留着');
+  no(() => C.apply('take', c, { as: '待拟答', result: 'x' }, K({ user: U['d-ops'] })), /没有权限/); no(() => C.apply('take', C.apply('claim', c, { t: C.openTasks(c)[0].id }, K({ user: U['d-h2'] })), { as: '终止', result: 'x' }, k), /经办二负责/);
+  no(() => C.apply('take', s, { as: '终止', result: 'x' }, k), /没有等人处理/); const cr = await full('我在楼顶。'); no(() => C.apply('take', cr, { as: '终止', result: 'x' }, k), /紧迫危机/);
+});
+test('一次读入页面上的评论：各条独立检查，同样文字按标记分清是不是同一个人', () => {
+  const k = K(), t = (list, old = []) => C.addMany({ acc: Demo.JIA, title: '自由与选择', list }, old, k);
+  const r = t([{ key: 'k1', text: '666', mark: '0000000a', time: '3小时前' }, { key: 'k2', text: '666', mark: '0000000b' }, { key: 'k3', text: '666', mark: '0000000a' }, { key: 'k4', text: '' }, { key: 'k5', text: '【工作人员】谢谢' }, { key: 'k6', text: '那这个空间有多大？电话 13800000000', above: '人有没有自由？', mark: '坏的' }]);
+  assert.deepEqual(r.added.map(x => x.key), ['k1', 'k2', 'k6']); assert.deepEqual(r.same, [{ key: 'k3', id: r.added[0].c.id }]); assert.deepEqual(r.bad.map(x => x.key), ['k4', 'k5']);
+  const [a, , b] = r.added.map(x => x.c); assert.equal(a.at, k.now - 3 * 36e5); assert.equal(a.atText, '3小时前'); assert.equal(b.at, k.now); assert.equal(b.mark, undefined); assert.equal(b.above, '人有没有自由？'); assert.ok(!/13800000000/.test(JSON.stringify(b))); assert.match(a.hist[0].what, /已经显示/);
+  const again = t([{ key: 'k1', text: '666', mark: '0000000a' }, { key: 'k9', text: '666' }], r.added.map(x => x.c)); assert.equal(again.added.length, 0); assert.equal(again.same.length, 2);
+  assert.equal(t(Array.from({ length: 300 }, (_, i) => ({ key: 'n' + i, text: '第' + i }))).added.length, C.PAGE_MAX);
+  no(() => C.addMany({ acc: Demo.JIA, title: '', list: [] }, [], k), /作品标题/); no(() => C.addMany({ acc: Demo.JIA, title: 'x', list: [] }, [], K({ user: U['d-rev'] })), /没有权限/);
+});
+test('页面上的时间折算成大概时间', () => {
+  const now = C.parseTime('2030-04-01 10:00'), g = s => { const t = C.guessTime(s, now); return t == null ? null : C.fmt(t); };
+  assert.deepEqual(['刚刚', '5分钟前', '3小时前', '2天前', '1周前', '昨天 20:15', '前天', '今天 09:30', '08:12', '23:00', '03-30 11:22', '12-24 10:20', '2029-12-01', '2030年3月5日 08:00', '2031-01-01', '广东', ''].map(g),
+    ['2030-04-01 10:00', '2030-04-01 09:55', '2030-04-01 07:00', '2030-03-30 10:00', '2030-03-25 10:00', '2030-03-31 20:15', '2030-03-30 10:00', '2030-04-01 09:30', '2030-04-01 08:12', '2030-03-31 23:00', '2030-03-30 11:22', '2029-12-24 10:20', '2029-12-01 00:00', '2030-03-05 08:00', null, null, null]);
 });

@@ -1,4 +1,4 @@
-// 在评论页上认出三样东西：点的是哪条评论的“回复”、评论原文是哪一段、回复框是哪一个。
+// 在评论页上认出几样东西：有哪些评论、点的是哪一条的“回复”、评论原文是哪一段、回复框是哪一个。
 // 平台的样式名经常变，所以主要看文字、先后和缩进，样式名只作参考。这里只读，不点击，也不改动网页。
 (function (root) {
   'use strict';
@@ -122,33 +122,85 @@
     return out.replace(/[ \t]*\n[ \t\n]*/g, '\n').trim().replace(/^回复\s*@[^：:\n]{1,40}[：:]\s*/, '').replace(/^[：:]\s*/, '').trim();
   }
 
+  // ---- 整页的评论 ----
+  const CLOCK = new RegExp(`^${TIME}`), DONE = /^(作者)?(已?回复过?)$/, SIGNED = /^【[^】]{1,20}】/;
+  // 一条评论旁边的昵称、时间，是不是主理人自己写的，是不是已经标着“回复过”
+  function about(c) {
+    const o = { nick: '', time: '', own: SIGNED.test(c.text), done: false }, link = css(c.btn).cursor;
+    const see = s => { const m = s.match(CLOCK); if (m && !o.time) o.time = m[0]; if (s === '作者') o.own = true; if (DONE.test(s) && s !== '回复') o.done = true; };
+    const inner = [...read(c.el, false)].find(t => t.s && t.s[0] !== '@' && who(t.el, c.el)); let k = 0;
+    if (inner) o.nick = inner.s;
+    else for (const t of from(c.el, true)) {
+      if (++k > 14 || t.box) break;
+      if (o.nick) { if (t.s === '作者') { o.own = true; break; } if (REPLY.test(t.s) && css(t.el).cursor !== link) { o.nick = ''; continue; } break; } // “甲 回复 乙”，说话的是甲
+      if (isReply(t)) break;
+      if (noise(t.s)) see(t.s); else o.nick = t.s;
+    }
+    k = 0; for (const t of from(c.el, false)) { if (++k > 14 || t.box || isReply(t)) break; see(t.s); }
+    return o;
+  }
+  // “回复”平时不显示、鼠标移上去才有的，外面几层以内总有一层是显示着的。整块都藏着的不算
+  const tucked = e => { for (let i = 0, p = e; p && p.nodeType === 1 && i < 4; i++, p = up(p)) if (shown(p)) return true; return false; };
+  // 页面上已经显示的评论，按先后排好，me 是账号自己的昵称。list 里是认得准、还没人回过的；其余只数个数
+  function all(me) {
+    const L = [], sum = new Map();
+    for (const n of texts(document.body)) {
+      if (!/回复/.test(n.data) || !REPLY.test(flat(n.data)) || mention(n)) continue;
+      const btn = up(n); if (!tucked(btn)) continue;
+      const c = comment(btn); if (c && c.submit) continue;
+      const y = css(btn), o = Object.assign({ btn, kind: [btn.tagName, klass(btn), y.cursor, y.fontSize].join('|'), look: y.cursor + y.fontSize }, c, c ? about(c) : {});
+      L.push(o); sum.set(o.kind, (sum.get(o.kind) || 0) + (o.sure ? 1 : 0) + (o.time ? 1 : 0));
+    }
+    // 评论的“回复”按钮样式都一样，数量最多的那种就是。样式不同的，要看着也像，并且旁边有时间，才算
+    const top = [...sum].sort((a, b) => b[1] - a[1])[0], out = { list: [], every: [], cut: 0, unsure: 0, own: 0, done: 0 }; if (!top || !top[1]) return out;
+    const look = L.find(o => o.kind === top[0]).look, seq = [];
+    for (const o of L) {
+      const core = o.kind === top[0]; if (!core && !(o.look === look && o.sure && o.time)) continue;
+      if (!o.text) { out.unsure++; continue; } seq.push(o);
+    }
+    const mine = new Set(seq.filter(o => o.own && o.nick).map(o => o.nick)); if (me) mine.add(me);
+    // 楼中楼按缩进归到主评论下面。主理人最后一次回复之前的，算已经回过
+    let head = null; const groups = [];
+    for (const o of seq) {
+      o.own = o.own || mine.has(o.nick); o.x = left(o.el);
+      if (head && o.x - head.x > 12) { const l = groups[groups.length - 1], near = l.slice(1).filter(k => Math.abs(k.x - o.x) <= 12).slice(-5); o.root = head.text; o.above = [head.text, ...near.map(k => k.text)].join('\n'); l.push(o); } else { head = o; o.root = o.above = ''; groups.push([o]); }
+    }
+    for (const g of groups) { const last = g.map(o => o.own).lastIndexOf(true); g.forEach((o, i) => { if (i < last) o.done = true; }); }
+    for (const o of seq) if (o.own) out.own++; else if (o.done) out.done++; else if (o.cut) out.cut++; else if (!o.sure) out.unsure++; else out.list.push(o);
+    out.every = seq; return out;
+  }
+  // 评论前面像标题的文字，给人挑作品标题用。字大、加粗的排前面，一样的看谁离评论近
+  function heads() {
+    const one = all().every[0], out = new Map(); if (!one) return [];
+    for (const t of read(document.body, false)) {
+      if (t.el && (t.el === one.el || holds(one.el, t.el))) break;
+      if (t.el && t.s && t.s.length > 4 && t.s.length <= 120 && !/。$/.test(t.s) && !noise(t.s) && t.s !== one.nick) { const c = css(t.el); out.delete(t.s); out.set(t.s, parseFloat(c.fontSize) + (c.fontWeight >= 600 ? 2 : 0)); }
+    }
+    return [...out].reverse().sort((a, b) => b[1] - a[1]).slice(0, 8).map(([s]) => s);
+  }
+
   // 页面上所有长得像 btn 的“回复”，按先后排好
   function buttons(btn) {
-    const out = [], cur = btn && css(btn).cursor;
-    for (const n of texts(document.body)) if (/回复/.test(n.data) && REPLY.test(flat(n.data)) && (!cur || css(up(n)).cursor === cur) && !mention(n)) out.push(up(n));
+    const out = [], cur = css(btn).cursor;
+    for (const n of texts(document.body)) if (/回复/.test(n.data) && REPLY.test(flat(n.data)) && css(up(n)).cursor === cur && !mention(n)) out.push(up(n));
     return out;
   }
   // 楼中楼：缩进更浅的上一条是主评论，中间同一缩进的是先前的对话。主评论没有上文。
   function above(me) {
-    const x = left(me.el), all = buttons(me.btn), i = all.indexOf(me.btn), near = [];
+    const x = left(me.el), l = buttons(me.btn), i = l.indexOf(me.btn), near = [];
     for (let k = i - 1; k >= 0 && i - k < 80; k--) {
-      const o = comment(all[k]); if (!o || !o.text) continue;
+      const o = comment(l[k]); if (!o || !o.text) continue;
       const d = x - left(o.el);
-      if (d > 12) return [o.text, ...near.slice(0, 5).reverse()].join('\n');
+      if (d > 12) return { root: o.text, text: [o.text, ...near.slice(0, 5).reverse()].join('\n') };
       if (d > -12) near.push(o.text);
     }
-    return '';
-  }
-  // 重新找到同一条评论：页面重画以后，原来的按钮可能已经换掉。同样文字有几条时不猜。
-  function again(text, btn) {
-    if (btn && btn.isConnected) { const o = comment(btn); if (o && o.text === text) return o; }
-    const hit = buttons(null).map(comment).filter(o => o && o.text === text);
-    return hit.length === 1 ? hit[0] : null;
+    return { root: '', text: '' };
   }
 
   // ---- 回复框 ----
   const box = e => e && e.nodeType === 1 && e.closest ? e.closest(EDIT) : null;
-  const roomy = b => b.tagName !== 'INPUT' || /回复|评论|说点|友善/.test(b.placeholder || '');
+  const boxes = () => [...read(document.body, false)].filter(t => t.box).map(t => t.box);
+  const roomy = b => b.tagName !== 'INPUT' || (/回复|评论|说点|友善/.test(b.placeholder || '') && !/搜索/.test(b.placeholder));
   // 打开以后，回复框在这个“回复”后面，中间不会隔着别的“回复”
   function boxAfter(btn) {
     let k = 0;
@@ -183,5 +235,5 @@
     walk(top, 0); return out.join('\n');
   }
 
-  root.WbFind = { target, button, comment, above, again, box, boxAfter, roomy, value, count, has, outline, flat, tight, shown, noise };
+  root.WbFind = { target, button, comment, about, above, all, heads, box, boxes, boxAfter, roomy, value, count, has, outline, flat, tight, shown, noise };
 })(window);
