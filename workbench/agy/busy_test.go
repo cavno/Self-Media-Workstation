@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,7 +65,7 @@ func TestRealBusy(t *testing.T) {
 			os.WriteFile(filepath.Join(work, ".agents", "agents", writer+".md"), []byte(agent), 0o600)
 			b, _ := json.Marshal(settings(work))
 			os.WriteFile(conf, b, 0o600)
-			c := exec.Command(find(), "--input-format", "stream-json", "--output-format", "stream-json", "--settings", conf, "--agent", writer, "--log-file", log)
+			c := exec.CommandContext(context.Background(), find(), "--input-format", "stream-json", "--output-format", "stream-json", "--settings", conf, "--agent", writer, "--log-file", log)
 			c.Dir, c.Env = work, append(os.Environ(), "USERPROFILE="+h, "HOME="+h, "GEMINI_API_KEY=test", "GOOGLE_GEMINI_BASE_URL="+srv.URL)
 			in, _ := c.StdinPipe()
 			o, _ := c.StdoutPipe()
