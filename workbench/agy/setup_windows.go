@@ -141,11 +141,16 @@ func replace(from, to string) error {
 		}
 	}
 	err = os.WriteFile(to, b, 0o700)
-	l, _ := filepath.Glob(to + ".*.old")
+	sweep(to)
+	return err
+}
+
+// 以前挪开的旧程序，不再运行的就删掉
+func sweep(exe string) {
+	l, _ := filepath.Glob(exe + ".*.old")
 	for _, f := range l {
 		os.Remove(f)
 	}
-	return err
 }
 
 func copyExtension(from, to string) error {
@@ -165,9 +170,11 @@ func uninstall() error {
 	os.Remove(filepath.Join(home(), hostName+".json"))
 	os.Remove(filepath.Join(home(), "log.txt"))
 	exe := filepath.Join(home(), "agy-link.exe")
-	if err := os.Remove(exe); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		os.Rename(exe, exe+".old")
+	if err := os.Remove(exe); err != nil && !errors.Is(err, fs.ErrNotExist) { // 浏览器还在用它
+		os.Rename(exe, exe+".0.old")
 	}
+	sweep(exe)
+	os.Remove(home()) // 空了才删得掉
 	fmt.Println("[好了] 已经卸载。浏览器里的扩展请在扩展程序页面上移除。Agy 没有动。")
 	return nil
 }

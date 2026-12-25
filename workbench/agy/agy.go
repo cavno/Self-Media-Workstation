@@ -30,7 +30,6 @@ type agy struct {
 	path  string
 	help  string
 	login time.Time
-	plain bool // 模型不接受结果格式的要求，以后不再附上
 	tidy  sync.WaitGroup
 	echo  io.Writer // 测试时看 agy 的原话
 }
@@ -54,7 +53,7 @@ func (g *agy) do(ctx context.Context, q *request) (r any, err error) {
 	case "models":
 		return g.models(ctx)
 	case "run":
-		return g.run(ctx, q.A.Prompt, q.A.Schema, q.A.Model)
+		return g.run(ctx, q.A.Prompt, q.A.Model)
 	}
 	return nil, &fault{"old", "连接程序不认识 " + q.Op}
 }
@@ -116,8 +115,8 @@ func (g *agy) locate() error {
 	return nil
 }
 
-// 评论来自陌生人，里面可能藏着指令。没有“只对本次有效的设置”这个参数，就管不住 agy 能做什么，宁可不用
-var must = []string{"--settings", "--input-format", "--output-format"}
+// 评论来自陌生人，里面可能藏着指令。没有前两个参数，就管不住 agy 能做什么，宁可不用
+var must = []string{"--agent", "--settings", "--input-format", "--output-format"}
 
 func (g *agy) flags(ctx context.Context) (miss []string, err error) {
 	if err := g.locate(); err != nil {
@@ -183,7 +182,7 @@ func (g *agy) signed(ctx context.Context) (any, error) {
 
 func (g *agy) hello(ctx context.Context) (any, error) {
 	g.mu.Lock()
-	g.help, g.login, g.plain = "", time.Time{}, false // 重新检查时，都从头查
+	g.help, g.login = "", time.Time{} // 重新检查时，都从头查
 	g.mu.Unlock()
 	miss, err := g.flags(ctx)
 	if err != nil {
@@ -227,10 +226,11 @@ func (g *agy) models(ctx context.Context) (any, error) {
 
 // ---- 交一批任务 ----
 
-// 只让它答文字，分两层。第一层：给它一份没有任何工具的设定，顺带也省掉默认的那一大段说明
+// 只让它答文字，分两层。第一层：给它一份不带工具的设定，顺带也省掉默认的那一大段说明，用量少很多。
+// 不用 --json-schema：没有工具时它交不出那种结果，会反复重来。格式写在提示词里，由网页来读
 const writer = "wb-writer"
 
-const agent = `---
+var agent = `---
 name: ` + writer + `
 description: 只按要求写文字，不使用任何工具
 excludeDefaultComponents: true
@@ -254,13 +254,12 @@ func settings(work string) map[string]any {
 }
 
 type result struct {
-	Status   string          `json:"status"`
-	Response string          `json:"response"`
-	Error    string          `json:"error"`
-	Data     json.RawMessage `json:"structured_output"`
+	Status   string `json:"status"`
+	Response string `json:"response"`
+	Error    string `json:"error"`
 }
 
-func (g *agy) run(ctx context.Context, prompt string, schema json.RawMessage, model string) (any, error) {
+func (g *agy) run(ctx context.Context, prompt, model string) (any, error) {
 	if strings.TrimSpace(prompt) == "" {
 		return nil, errors.New("没有内容")
 	}
@@ -284,27 +283,14 @@ func (g *agy) run(ctx context.Context, prompt string, schema json.RawMessage, mo
 		return nil, &fault{"login", ""}
 	}
 	at := time.Now()
-	if len(schema) < 3 || !json.Valid(schema) || g.plain || !g.has("--json-schema") {
-		schema = nil
-	}
-	r, err := g.once(ctx, prompt, schema, model)
-	if f := (*fault)(nil); schema != nil && errors.As(err, &f) && f.code == "schema" { // 提示词里也写了格式，去掉这个参数再试一次
-		g.plain = true
-		r, err = g.once(ctx, prompt, nil, model)
-	}
+	r, err := g.once(ctx, prompt, model)
 	if err != nil {
 		return nil, err
 	}
-	o := map[string]any{"model": model, "secs": int(time.Since(at).Seconds() + 0.5)}
-	if d := bytes.TrimSpace(r.Data); len(d) > 0 && (d[0] == '{' || d[0] == '[') {
-		o["data"] = json.RawMessage(d)
-	} else {
-		o["text"] = r.Response
-	}
-	return o, nil
+	return map[string]any{"text": r.Response, "model": model, "secs": int(time.Since(at).Seconds() + 0.5)}, nil
 }
 
-func (g *agy) once(ctx context.Context, prompt string, schema json.RawMessage, model string) (*result, error) {
+func (g *agy) once(ctx context.Context, prompt, model string) (*result, error) {
 	ctx, stop := context.WithTimeout(ctx, runLimit)
 	defer stop()
 	top, err := os.MkdirTemp("", "wb-agy-")
@@ -312,34 +298,18 @@ func (g *agy) once(ctx context.Context, prompt string, schema json.RawMessage, m
 		return nil, err
 	}
 	defer os.RemoveAll(top)
-	work, conf := filepath.Join(top, "work"), filepath.Join(top, "settings.json") // 工作文件夹是空的，设置放在外面
-	if err := os.Mkdir(work, 0o700); err != nil {
-		return nil, err
-	}
+	work, conf := filepath.Join(top, "work"), filepath.Join(top, "settings.json") // 工作文件夹里只有第一层的设定
 	b, _ := json.Marshal(settings(work))
-	if err := os.WriteFile(conf, b, 0o600); err != nil {
+	agents := filepath.Join(work, ".agents", "agents")
+	if err := errors.Join(os.MkdirAll(agents, 0o700), os.WriteFile(filepath.Join(agents, writer+".md"), []byte(agent), 0o600), os.WriteFile(conf, b, 0o600)); err != nil {
 		return nil, err
 	}
-	args := []string{"--input-format", "stream-json", "--output-format", "stream-json", "--settings", conf}
+	args := []string{"--input-format", "stream-json", "--output-format", "stream-json", "--settings", conf, "--agent", writer}
 	if g.has("--disable-slash-commands") {
 		args = append(args, "--disable-slash-commands")
 	}
-	if g.has("--agent") {
-		d := filepath.Join(work, ".agents", "agents")
-		if err := errors.Join(os.MkdirAll(d, 0o700), os.WriteFile(filepath.Join(d, writer+".md"), []byte(agent), 0o600)); err != nil {
-			return nil, err
-		}
-		args = append(args, "--agent", writer)
-	}
 	if g.has("--log-file") {
 		args = append(args, "--log-file", filepath.Join(top, "agy.log"))
-	}
-	if schema != nil {
-		p := filepath.Join(top, "schema.json")
-		if err := os.WriteFile(p, schema, 0o600); err != nil {
-			return nil, err
-		}
-		args = append(args, "--json-schema", p)
 	}
 	if model != "" {
 		args = append(args, "--model", model)
@@ -400,12 +370,16 @@ func listen(out io.Reader) (got *result, id string) {
 	for {
 		b, err := r.ReadBytes('\n')
 		var m struct {
-			Event  string  `json:"event"`
-			ID     string  `json:"conversation_id"`
+			Event  string `json:"event"`
+			ID     string `json:"conversation_id"`
+			Init   struct{ Agent string }
 			Result *result `json:"result"`
 		}
 		if json.Unmarshal(b, &m) == nil {
 			id = cmp.Or(id, m.ID)
+			if m.Event == "init" && m.Init.Agent != writer {
+				note("agy 没有用上不带工具的设定，只剩禁用这一层")
+			}
 			if m.Event == "result" && m.Result != nil {
 				return m.Result, id
 			}
@@ -463,7 +437,6 @@ var kinds = []struct {
 }{
 	{"login", regexp.MustCompile(`(?i)authenticat|sign in|signed in|unauthenticated|\b401\b`)},
 	{"quota", regexp.MustCompile(`(?i)\b429\b|resource_exhausted|quota|rate limit|usage limit`)},
-	{"schema", regexp.MustCompile(`(?i)schema`)},
 	{"model", regexp.MustCompile(`(?i)(unknown|invalid|unsupported|unrecognized|no such) model|model .{0,80}(not found|not available|unavailable|not supported|is invalid|unknown)|\b404\b`)},
 	{"network", regexp.MustCompile(`(?i)dial tcp|no such host|connection (refused|reset)|network is|i/o timeout|proxyconnect|tls handshake|unavailable|\b50[234]\b`)},
 }

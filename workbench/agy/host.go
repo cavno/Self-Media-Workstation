@@ -16,9 +16,8 @@ type request struct {
 	ID string `json:"id"`
 	Op string `json:"op"`
 	A  struct {
-		Prompt string          `json:"prompt"`
-		Schema json.RawMessage `json:"schema"`
-		Model  string          `json:"model"`
+		Prompt string `json:"prompt"`
+		Model  string `json:"model"`
 	} `json:"a"`
 }
 

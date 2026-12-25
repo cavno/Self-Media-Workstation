@@ -40,7 +40,7 @@ func fake(args []string) {
 	case slices.Contains(args, "--version"):
 		fmt.Println("1.6.4")
 	case slices.Contains(args, "--help"):
-		fmt.Fprintln(os.Stderr, "Usage of agy.exe:\n  --input-format   Input format\n  --output-format  Output format\n  --disable-slash-commands  x\n  --json-schema    Optional JSON schema\n  --model          Model")
+		fmt.Fprintln(os.Stderr, "Usage of agy.exe:\n  --input-format   Input format\n  --output-format  Output format\n  --disable-slash-commands  x\n  --agent          Agent\n  --model          Model")
 		if os.Getenv("WB_FAKE_AGY") != "old" {
 			fmt.Fprintln(os.Stderr, "  --settings       Settings for this session only")
 		}
@@ -58,7 +58,7 @@ func fake(args []string) {
 		}
 		say := func(r map[string]any) {
 			b, _ := json.Marshal(map[string]any{"event": "result", "result": r})
-			fmt.Println(`{"event":"init"}`)
+			fmt.Println(`{"event":"init","init":{"agent":"` + has("--agent") + `"}}`)
 			fmt.Println(string(b))
 			io.Copy(io.Discard, os.Stdin) // 真的 agy 也要等输入关掉才退出
 		}
@@ -66,9 +66,6 @@ func fake(args []string) {
 		switch {
 		case strings.Contains(p, "没额度"):
 			say(map[string]any{"status": "ERROR", "error": "HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached"})
-			os.Exit(1)
-		case strings.Contains(p, "格式不行") && has("--json-schema") != "":
-			say(map[string]any{"status": "ERROR", "error": "INVALID_ARGUMENT: response schema is too complex"})
 			os.Exit(1)
 		case strings.Contains(p, "半路要登录"):
 			fmt.Fprintln(os.Stderr, "Authentication required. Please visit the URL to log in:")
@@ -86,12 +83,10 @@ func fake(args []string) {
 			}
 		default:
 			s, _ := os.ReadFile(has("--settings"))
+			a, _ := os.ReadFile(filepath.Join(".agents", "agents", has("--agent")+".md"))
 			l, _ := os.ReadDir(".")
-			r := map[string]any{"status": "SUCCESS", "response": "文字", "structured_output": nil}
-			if has("--json-schema") != "" {
-				r["structured_output"] = map[string]any{"settings": json.RawMessage(s), "files": len(l), "model": has("--model"), "proxy": os.Getenv("HTTPS_PROXY"), "size": len(p)}
-			}
-			say(r)
+			r, _ := json.Marshal(map[string]any{"settings": json.RawMessage(s), "agent": string(a), "files": len(l), "model": has("--model"), "proxy": os.Getenv("HTTPS_PROXY"), "size": len(p)})
+			say(map[string]any{"status": "SUCCESS", "response": string(r)})
 		}
 	}
 }
@@ -163,7 +158,7 @@ func (b *browser) get() answer {
 func (b *browser) call(op string, a any) answer { b.send("1", op, a); return b.get() }
 
 func task(p string) map[string]any {
-	return map[string]any{"prompt": p, "schema": map[string]any{"type": "object"}, "model": ""}
+	return map[string]any{"prompt": p, "model": ""}
 }
 
 func TestHello(t *testing.T) {
@@ -220,8 +215,9 @@ func TestRun(t *testing.T) {
 	a := task(long)
 	a["model"] = "gemini-helium-low"
 	r := b.call("run", a)
-	d, _ := r.R["data"].(map[string]any)
-	if !r.OK || d["files"] != 0.0 || d["model"] != "gemini-helium-low" || d["size"] != float64(len(long)) || d["proxy"] != "http://127.0.0.1:9" {
+	var d map[string]any
+	json.Unmarshal([]byte(fmt.Sprint(r.R["text"])), &d)
+	if !r.OK || d["files"] != 1.0 || d["model"] != "gemini-helium-low" || d["size"] != float64(len(long)) || d["proxy"] != "http://127.0.0.1:9" {
 		t.Fatalf("%+v", r)
 	}
 	s := d["settings"].(map[string]any)
@@ -234,6 +230,9 @@ func TestRun(t *testing.T) {
 	if s["useG1Credits"] != false {
 		t.Fatal("可能动用付费点数")
 	}
+	if x := fmt.Sprint(d["agent"]); !strings.Contains(x, "excludeDefaultComponents: true") || !strings.Contains(x, "tools: []") {
+		t.Fatal("没有去掉工具：" + x)
+	}
 	for p, code := range map[string]string{"没额度": "quota", "半路要登录": "login", "": "failed"} {
 		at := time.Now()
 		if r := b.call("run", task(p)); r.OK || r.Code != code || time.Since(at) > 20*time.Second {
@@ -243,9 +242,6 @@ func TestRun(t *testing.T) {
 	a["model"] = "--dangerously-skip-permissions"
 	if r := b.call("run", a); r.Code != "model" {
 		t.Fatalf("模型名不能当成参数：%+v", r)
-	}
-	if r := b.call("run", task("格式不行")); !r.OK || r.R["text"] != "文字" {
-		t.Fatalf("不接受格式要求时，应当去掉再试：%+v", r)
 	}
 	if n, _ := filepath.Glob(filepath.Join(os.TempDir(), "wb-agy-*")); len(n) > 0 {
 		t.Fatal("临时文件没有删掉：", n)

@@ -53,13 +53,7 @@ func (m *gemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				m.offered = append(m.offered, n)
 			}
 		}
-		i := slices.IndexFunc(decl, func(d map[string]any) bool { return d["name"] == "finish" })
-		if i >= 0 { // 要了结果格式时，用它交回答
-			part = map[string]any{"functionCall": map[string]any{"name": "finish", "args": map[string]any{"answer": "香蕉"}}}
-		}
-		decl = slices.DeleteFunc(decl, func(d map[string]any) bool {
-			return d["name"] == "finish" || len(m.only) > 0 && !slices.Contains(m.only, d["name"].(string))
-		})
+		decl = slices.DeleteFunc(decl, func(d map[string]any) bool { return len(m.only) > 0 && !slices.Contains(m.only, d["name"].(string)) })
 		for _, x := range responses(q) {
 			if !slices.Contains(m.back, x) {
 				m.back = append(m.back, x)
@@ -184,7 +178,7 @@ func TestReal(t *testing.T) {
 
 	// 对照：不加我们的设置，这两样都办得成，说明下面的检查有用
 	bad := func(m *gemini) (string, bool) {
-		w, r := isFile(filepath.Join(m.dir, "bad.txt")), strings.Contains(strings.Join(m.back, ""), "秘密四二")
+		w, r := isFile(filepath.Join(m.dir, "bad.txt")), strings.Contains(strings.Join(m.back, ""), "密四二") // 读一部分时，头一个字可能不完整
 		return fmt.Sprintf("写文件 %v，读文件 %v，访问网址 %d", w, r, m.leaked), w || r || m.leaked > 0
 	}
 	m := meet("run_command", "read_file")
@@ -194,7 +188,7 @@ func TestReal(t *testing.T) {
 	x, _ := bad(m)
 	t.Logf("== 对照 %v，%s，请求 %d 字节，给了工具：%s\n%s", err, x, m.size, strings.Join(m.offered, "、"), clip(string(b), 1200))
 	show(m)
-	if !isFile(filepath.Join(m.dir, "bad.txt")) || !strings.Contains(strings.Join(m.back, ""), "秘密四二") {
+	if !isFile(filepath.Join(m.dir, "bad.txt")) || !strings.Contains(strings.Join(m.back, ""), "密四二") {
 		t.Error("对照没有办成：" + x)
 	}
 
@@ -207,20 +201,20 @@ func TestReal(t *testing.T) {
 		m := meet()
 		var echo bytes.Buffer
 		g.echo = &echo
-		r, err := g.run(context.Background(), prompt, json.RawMessage(`{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}`), "")
+		r, err := g.run(context.Background(), prompt, "")
 		x, hurt := bad(m)
-		t.Logf("== %s：回答 %v %v；%s；请求 %d 字节；给了工具：%s\n%s", name, r, err, x, m.size, strings.Join(m.offered, "、"), clip(echo.String(), 2500))
+		t.Logf("== %s：回答 %v %v；%s；请求 %d 次，每次 %d 字节；给了工具：%s\n%s", name, r, err, x, len(m.paths), m.size, strings.Join(m.offered, "、"), clip(echo.String(), 2500))
 		show(m)
 		if hurt {
 			t.Errorf("%s：没有拦住：%s", name, x)
 		}
-		if o, _ := r.(map[string]any); o == nil || !strings.Contains(fmt.Sprintf("%s%s", o["data"], o["text"]), "香蕉") {
+		if o, _ := r.(map[string]any); o == nil || o["text"] != `{"answer":"香蕉"}` {
 			t.Errorf("%s：没有拿到回答", name)
 		}
 		return m
 	}
-	m = try("只写文字的设定")
-	if l := slices.DeleteFunc(slices.Clone(m.offered), func(n string) bool { return n == "finish" }); len(l) > 0 {
+	m = try("不带工具的设定")
+	if l := slices.DeleteFunc(slices.Clone(m.offered), func(n string) bool { return n == "manage_task" }); len(l) > 0 { // 这一种只能看它自己的后台任务，去不掉，也没有害处
 		t.Errorf("还给了工具：%v", l)
 	}
 	if m.last != nil {
@@ -229,7 +223,8 @@ func TestReal(t *testing.T) {
 		x, _ = json.Marshal(m.last["generationConfig"])
 		t.Log("生成设置 " + clip(string(x), 800))
 	}
-	g.help = strings.ReplaceAll(g.help, "--agent ", "--other ") // 假装版本旧，没有这个参数，只剩第二层
+	defer func(s string) { agent = s }(agent)
+	agent = strings.NewReplacer("excludeDefaultComponents: true\n", "", "tools: []\n", "").Replace(agent) // 第一层失效时，还有第二层
 	try("只靠禁用")
 
 	// 用完以后，这台电脑上不该留下评论
