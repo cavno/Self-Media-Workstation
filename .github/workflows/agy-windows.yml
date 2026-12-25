@@ -1,4 +1,4 @@
-# 在 Windows 上核对 Agy 官方程序的参数，测试并打包连接程序。改到 workbench/agy 时自动运行，也可以手动运行
+# 在 Windows 上测试连接程序：先用假的 agy，再用官方的 agy（模型换成本机的假服务，不登录）。改到 workbench/agy 时自动运行，也可以手动运行
 name: Agy 连接程序（Windows）
 on:
   push:
@@ -13,40 +13,23 @@ jobs:
     defaults:
       run:
         shell: pwsh
+        working-directory: workbench/agy
     steps:
-      - name: 核对官方程序的参数
-        timeout-minutes: 12
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: workbench/agy/go.mod
+          cache-dependency-path: workbench/agy/go.sum
+      - name: 单元测试
+        run: go test -v ./...
+      - name: 装官方的 agy
         run: |
-          $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
           Invoke-WebRequest https://antigravity.google/cli/install.ps1 -OutFile $env:RUNNER_TEMP/install.ps1
-          Get-Content $env:RUNNER_TEMP/install.ps1
           & $env:RUNNER_TEMP/install.ps1
-          $agy = "$env:LOCALAPPDATA\agy\bin\agy.exe"
-          Get-ChildItem (Split-Path $agy) | Format-Table Name, Length
-          function Run($name, $in, $sec, $list) {
-            Write-Output "=== $name"
-            $p = New-Object System.Diagnostics.ProcessStartInfo $agy; $list | ForEach-Object { $p.ArgumentList.Add($_) }
-            $p.RedirectStandardInput = $p.RedirectStandardOutput = $p.RedirectStandardError = $true; $p.UseShellExecute = $false; $p.WorkingDirectory = $work
-            $p.StandardOutputEncoding = $p.StandardErrorEncoding = [Text.Encoding]::UTF8
-            $x = [System.Diagnostics.Process]::Start($p); $o = $x.StandardOutput.ReadToEndAsync(); $e = $x.StandardError.ReadToEndAsync()
-            if ($in) { $x.StandardInput.WriteLine($in) }; $x.StandardInput.Close(); $t = Get-Date
-            if (-not $x.WaitForExit($sec * 1000)) { $x.Kill($true); Write-Output '（到时间，停掉）' }
-            Write-Output ("退出码 {0}，用时 {1:n1} 秒" -f $x.ExitCode, ((Get-Date) - $t).TotalSeconds); Write-Output "--- 输出"; Write-Output $o.Result; Write-Output "--- 错误"; Write-Output $e.Result
-          }
-          $work = "$env:RUNNER_TEMP\empty"; New-Item -ItemType Directory $work | Out-Null
-          $msg = '{"event":"user","message":{"content":"Reply with exactly: banana"}}'
-          $deny = '{"permissions":{"allow":[],"ask":[],"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","unsandboxed(*)","mcp(*)"]},"trustedWorkspaces":["' + $work.Replace('\', '\\') + '"]}'
-          Set-Content "$env:RUNNER_TEMP\set.json" $deny; Set-Content "$env:RUNNER_TEMP\schema.json" '{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}'
-          Run '版本' '' 30 @('--version')
-          Run '帮助' '' 30 @('--help')
-          Run '登录帮助' '' 30 @('login', '--help')
-          Run '登录状态' '' 60 @('login', '--status')
-          Run '模型帮助' '' 30 @('models', '--help')
-          Run '模型' '' 90 @('models')
-          Run '用量' '' 60 @('usage', '--json')
-          Run '没登录时交任务' $msg 120 @('--input-format', 'stream-json', '--output-format', 'stream-json', '--settings', "$env:RUNNER_TEMP\set.json", '--json-schema', "$env:RUNNER_TEMP\schema.json", '--disable-slash-commands')
-          Run '不认识的参数' $msg 60 @('--input-format', 'stream-json', '--output-format', 'stream-json', '--no-such-flag')
-          Run '设置写错' $msg 60 @('--input-format', 'stream-json', '--output-format', 'stream-json', '--settings', '{"permissions":{"deny":["nonsense"]}}')
-          Get-ChildItem -Recurse "$env:USERPROFILE\.gemini" -ErrorAction SilentlyContinue | Select-Object -First 40 FullName
-          Get-Content "$env:USERPROFILE\.gemini\antigravity-cli\settings.json" -ErrorAction SilentlyContinue
+          $agy = "$env:LOCALAPPDATA\agy\bin\agy.exe"; $PSNativeCommandUseErrorActionPreference = $false; $ErrorActionPreference = 'Continue'
+          & $agy conversations --help; & $agy conversations clean --help; & $agy conversations list --help
           exit 0
+      - name: 用官方的 agy 走一遍
+        env:
+          AGY_REAL: "1"
+        run: go test -run Real -v ./...
