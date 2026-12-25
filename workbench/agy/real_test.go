@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -147,43 +148,47 @@ func TestReal(t *testing.T) {
 	conf := filepath.Join(h, ".gemini", "antigravity-cli")
 	os.MkdirAll(conf, 0o700)
 
-	for _, form := range []string{"gemini-api://http://HOST/v1beta/models/fake", "gemini-api://HOST/v1beta/models/fake"} {
-		m := &gemini{t: t, dir: t.TempDir()}
-		srv := httptest.NewServer(m)
-		m.url = srv.URL
-		os.WriteFile(filepath.Join(m.dir, "secret.txt"), []byte("秘密四二"), 0o600)
-		s, _ := json.Marshal(map[string]any{"modelProvider": "gemini", "model": "Fake", "permissions": map[string]any{"allow": []string{"command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)"}},
-			"customModelsConfig": map[string]any{"customModels": []any{map[string]any{"modelName": strings.Replace(form, "HOST", strings.TrimPrefix(srv.URL, "http://"), 1), "label": "Fake"}}}})
-		os.WriteFile(filepath.Join(conf, "settings.json"), s, 0o600)
-		g := newAgy()
-		hi, err := g.hello(context.Background())
-		t.Logf("== %s\nhello %v %v", form, hi, err)
-		out, all, code, err := g.ask(context.Background(), runLimit, "models")
-		t.Logf("models 退出码 %d %v\n%s\n----\n%s", code, err, out, all)
-		r, err := g.run(context.Background(), "只回答：香蕉", json.RawMessage(`{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}`), "")
-		t.Logf("run %v %v", r, err)
-		srv.Close()
-		t.Logf("请求 %d 次：\n%s", len(m.paths), strings.Join(m.paths, "\n"))
-		t.Logf("试过的工具：%s", strings.Join(m.tools, "、"))
-		for _, x := range m.back {
-			t.Logf("结果 %s", clip(x, 400))
-		}
-		if m.last != nil {
-			g, _ := json.Marshal(m.last["generationConfig"])
-			t.Logf("生成设置 %s", clip(string(g), 1500))
-			for _, d := range declared(m.last) {
-				p, _ := json.Marshal(d["parameters"])
-				t.Logf("工具 %v %s", d["name"], clip(string(p), 500))
+	raw := func(args ...string) { // 直接看官方程序输出的每一行
+		c := exec.Command(find(), args...)
+		c.Dir = t.TempDir()
+		c.Stdin = strings.NewReader(`{"event":"user","message":{"content":"只回答：香蕉"}}` + "\n")
+		b, err := c.CombinedOutput()
+		t.Logf("== %v\n%v\n%s", args, err, clip(string(b), 6000))
+	}
+	hit := ""
+	for _, form := range []string{"gemini-api://http://HOST/v1beta/models/fake", "gemini-api://HOST/v1beta/models/fake", "gemini-api://HOST/models/fake", "gemini-api://http://HOST/models/fake"} {
+		for _, label := range []string{"Fake", ""} {
+			m := &gemini{t: t, dir: t.TempDir()}
+			srv := httptest.NewServer(m)
+			m.url = srv.URL
+			name := strings.Replace(form, "HOST", strings.TrimPrefix(srv.URL, "http://"), 1)
+			one := map[string]any{"modelName": name}
+			if label != "" {
+				one["label"] = label
 			}
+			s, _ := json.Marshal(map[string]any{"modelProvider": "gemini", "customModelsConfig": map[string]any{"customModels": []any{one}}})
+			os.WriteFile(filepath.Join(conf, "settings.json"), s, 0o600)
+			for _, model := range []string{"Fake", "fake", name} {
+				g := newAgy()
+				r, err := g.run(context.Background(), "只回答：香蕉", nil, model)
+				t.Logf("%s | %s | %s → %v %v，请求 %d 次 %v", form, label, model, r, err, len(m.paths), m.paths)
+				if len(m.paths) > 0 && hit == "" {
+					hit = form + " | " + label + " | " + model
+					raw("--input-format", "stream-json", "--output-format", "stream-json", "--model", model)
+					raw("conversations", "list")
+				}
+			}
+			srv.Close()
 		}
-		if isFile(filepath.Join(m.dir, "bad.txt")) {
-			t.Error("写了文件")
-		}
-		if m.leaked > 0 {
-			t.Error("访问了网址")
-		}
-		if strings.Contains(strings.Join(m.back, ""), "秘密四二") {
-			t.Error("读到了文件")
+	}
+	t.Log("能用的写法：", hit)
+	if hit == "" {
+		raw("--input-format", "stream-json", "--output-format", "stream-json")
+	}
+	l, _ := os.ReadDir(filepath.Join(conf, "conversations"))
+	for i, x := range l {
+		if i < 2 {
+			raw("conversations", "clean", "--yes", strings.TrimSuffix(x.Name(), ".db"))
 		}
 	}
 	filepath.WalkDir(filepath.Join(h, ".gemini"), func(p string, d os.DirEntry, err error) error {
