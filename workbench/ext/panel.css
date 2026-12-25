@@ -11,7 +11,7 @@ button{min-height:38px;padding:5px 12px;border:1px solid var(--line);border-radi
 button:hover{border-color:var(--act)}button.go{background:var(--act);border-color:var(--act);color:var(--on);font-weight:600}
 button.link{border:0;background:none;min-height:28px;padding:2px 0;color:var(--act);text-decoration:underline;text-underline-offset:3px}
 button:disabled{opacity:.45;cursor:not-allowed}
-:focus-visible{outline:3px solid #e0115f;outline-offset:1px}
+:focus-visible{outline:3px solid #e0115f;outline-offset:1px}:is(textarea,input,select):focus-visible{outline:2px solid var(--act)}
 input,select,textarea{min-height:38px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);width:100%}
 input[type=checkbox]{width:18px;height:18px;min-height:0;flex:none;margin:3px 0 0;accent-color:var(--act)}
 textarea{resize:vertical;line-height:1.6;min-height:104px;font-size:16px;field-sizing:content}

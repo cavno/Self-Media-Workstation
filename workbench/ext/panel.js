@@ -188,7 +188,7 @@
     else if (s === 'busy') x = `<p>AI ${h(c.busy)}…</p>${Date.now() - (P.since[id] || Date.now()) > 60000 ? box('warn', '等得有点久。去工作台看看，是不是在等你允许使用 AI。', wb('去工作台')) : ''}`;
     else if (s === 'review') {
       const k = id + ':' + d.n, v = P.edits[k] != null ? P.edits[k] : d.text, l = P.chk[k] || d.checks, dirty = v !== d.text;
-      x = `${d.state === '退回' && d.why ? `<p class="small">退回原因：${h(d.why)}</p>` : ''}<div><label for="draft">${h(d.label)}的回复，第 ${d.n} 版，<span id="len">${v.length}</span> 字</label><textarea id="draft" data-id="${h(id)}" data-n="${d.n}"${o.edit ? '' : ' readonly'}>${h(v)}</textarea></div>
+      x = `${c.err ? box('warn', `没有重新写成，下面还是原来的。${c.err}`) : ''}${d.state === '退回' && d.why ? `<p class="small">退回原因：${h(d.why)}</p>` : ''}<div><label for="draft">${h(d.label)}的回复，第 ${d.n} 版，<span id="len">${v.length}</span> 字</label><textarea id="draft" data-id="${h(id)}" data-n="${d.n}"${o.edit ? '' : ' readonly'}>${h(v)}</textarea></div>
         <ul class="chk" id="chk">${checks(l)}</ul>${tasks}${c.tasks.length && o.hand && o.review ? `<label class="ck"><input type="checkbox" id="whole" data-id="${h(id)}"${P.whole[id] ? ' checked' : ''}><span>上面的回复已经把这部分也答了</span></label>` : ''}${d.notes.length ? `<p class="small">AI 的提醒：${d.notes.map(h).join('；')}</p>` : ''}
         ${d.cites.length ? `<details id="src"><summary>依据 ${d.cites.length} 处</summary>${d.cites.map(y => `<p class="small">${h(y.where)}${y.quote ? `：“${h(y.quote)}”` : ''}</p>`).join('')}</details>` : ''}
         ${o.review ? `<div class="row">${b('fill', filling ? '正在填入' : '批准并填入', 'go', id, l.some(y => y.block))}${o.ai ? b('redo', '重新拟答', '', id) : ''}${b('skip', '不用回', '', id)}</div>`

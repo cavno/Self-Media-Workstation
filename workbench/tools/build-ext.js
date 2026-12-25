@@ -1,6 +1,7 @@
 // 打包浏览器扩展。安装包只认一个工作台网页，所以要给出那个网页的链接。
 // 用法：node workbench/tools/build-ext.js https://claude.ai/artifact/<编号> <输出.zip 或输出目录>
-const fs = require('fs'), path = require('path'), zlib = require('zlib');
+// 输出 zip 时是给人用的 Windows 安装包，连同安装程序和说明，要先装 Go。输出目录时只有扩展。
+const fs = require('fs'), os = require('os'), path = require('path'), zlib = require('zlib'), { execFileSync } = require('child_process');
 const dir = path.join(__dirname, '../ext'), ABC = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 // 链接里的编号有长短两种写法，网页内容都放在以长编号开头的网址下
 function slugOf(url) {
@@ -27,8 +28,16 @@ function zip(list) {
   const dirs = Buffer.concat(tail), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(tail.length / 2, 8); end.writeUInt16LE(tail.length / 2, 10); end.writeUInt32LE(dirs.length, 12); end.writeUInt32LE(at, 16);
   return Buffer.concat([...parts, dirs, end]);
 }
+function installer() {
+  const cwd = path.join(__dirname, '../agy'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-setup-')), exe = path.join(tmp, 'setup.exe');
+  try { execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', exe, '.'], { cwd, env: Object.assign({}, process.env, { GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' }) }); return fs.readFileSync(exe); } finally { fs.rmSync(tmp, { recursive: true }); }
+}
 function build(url, out) {
-  const l = files(url); if (/\.zip$/.test(out)) { fs.writeFileSync(out, zip(l)); return; }
+  const l = files(url);
+  if (/\.zip$/.test(out)) {
+    const read = fs.readFileSync(path.join(__dirname, '../agy/先看这里.txt'), 'utf8'), all = { '先看这里.txt': Buffer.from('\ufeff' + read.replace(/\r?\n/g, '\r\n')), '安装.exe': installer() };
+    for (const [f, d] of Object.entries(l)) all['扩展/' + f] = d; fs.writeFileSync(out, zip(all)); return;
+  }
   fs.mkdirSync(out, { recursive: true }); for (const [f, d] of Object.entries(l)) fs.writeFileSync(path.join(out, f), d);
 }
 module.exports = { build, slugOf, frameOf };

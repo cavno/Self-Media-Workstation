@@ -137,7 +137,7 @@
       async want({ id }) { const c = must(id); await acts(id, c.items.filter(i => i.status === '待判断').map(i => ['editItem', { id: i.id, status: '待拟答' }])); ops.redo({ id }); },
       // 真人写的回复：接下转给真人的部分，存成草稿。写的人有审核权限的，同时批准，交给扩展去填
       async answer({ id, text }) {
-        const c = must(id), pass = can('review', C.acct(c)); delete S.errs[id]; S.queue = S.queue.filter(x => x.id !== id);
+        const c = must(id), pass = can('review', C.acct(c)); S.queue = S.queue.filter(x => x.id !== id);
         const r = await acts(id, [...byHand(c, text, 'staff', waiting(c)), ...(pass ? [passing()] : [])]), y = C.currentDraft(r); return { n: y.n, text: y.text, pass, card: card(r) };
       },
       async save({ id, n, text }) { const d = now1(must(id), n); return card(await acts(id, [edited(d, clean(text))])); },

@@ -64,7 +64,7 @@
     const k = ctx(), go = c => steps.reduce((x, [op, args]) => C.apply(op, x, typeof args === 'function' ? args(x) : args, k), c);
     go(seen); // 先在本地试一遍，不合规则就不去占用租约
     const next = await S.store.mutate(env, 'comments', id, seen.v, cur => { if (!cur) throw new Error('这条留言已被删除'); return go(cur); });
-    put(env, 'comments', next, quiet); return next;
+    delete S.errs[id]; put(env, 'comments', next, quiet); return next; // 又往前走了一步，上次没写成的原因不用再提
   }
   const act = (id, op, args, env) => acts(id, [[op, args]], env);
   function put(env, name, doc, quiet) {
