@@ -23,6 +23,7 @@ jobs:
       - name: 单元测试
         run: go test -v ./...
       - name: 装官方的 agy
+        if: ${{ !cancelled() }}
         run: |
           Invoke-WebRequest https://antigravity.google/cli/install.ps1 -OutFile $env:RUNNER_TEMP/install.ps1
           & $env:RUNNER_TEMP/install.ps1
@@ -30,6 +31,7 @@ jobs:
           & $agy conversations --help; & $agy conversations clean --help; & $agy conversations list --help
           exit 0
       - name: 用官方的 agy 走一遍
+        if: ${{ !cancelled() }}
         env:
           AGY_REAL: "1"
         run: go test -run Real -v ./...

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +26,6 @@ const (
 
 type agy struct {
 	slots chan struct{} // 同时最多两批
-	log   *log.Logger   // 只记时间、用时和出错原因，不记评论
 	mu    sync.Mutex
 	path  string
 	help  string
@@ -36,16 +34,16 @@ type agy struct {
 }
 
 func newAgy() *agy {
-	return &agy{slots: make(chan struct{}, 2), log: log.New(openLog(), "", log.LstdFlags)}
+	return &agy{slots: make(chan struct{}, 2)}
 }
 
 func (g *agy) do(ctx context.Context, q *request) (r any, err error) {
 	at := time.Now()
 	defer func() {
 		if err != nil {
-			g.log.Printf("%s %.1f 秒，出错：%v", q.Op, time.Since(at).Seconds(), err)
+			note("%s %.1f 秒，出错：%v", q.Op, time.Since(at).Seconds(), err)
 		} else {
-			g.log.Printf("%s %.1f 秒", q.Op, time.Since(at).Seconds())
+			note("%s %.1f 秒", q.Op, time.Since(at).Seconds())
 		}
 	}()
 	switch q.Op {
@@ -449,15 +447,16 @@ func environ() []string {
 	return e
 }
 
-func openLog() io.Writer {
+// 记一笔，出了问题好查。只记时间、用时和出错原因，不记评论
+func note(format string, a ...any) {
 	p := filepath.Join(home(), "log.txt")
 	if s, err := os.Stat(p); err == nil && s.Size() > 200<<10 {
 		os.Rename(p, p+".old")
 	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return io.Discard
+		return
 	}
-	fmt.Fprintf(f, "%s 启动，版本 %s\n", time.Now().Format("2006/01/02 15:04:05"), version)
-	return f
+	defer f.Close()
+	fmt.Fprintf(f, time.Now().Format("2006-01-02 15:04:05 ")+format+"\n", a...)
 }
