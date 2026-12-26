@@ -1,0 +1,17 @@
+<!DOCTYPE html><meta charset="utf-8"><title>评论管理</title><link rel="icon" href="data:,"><style>body{margin:20px;font:15px/1.6 sans-serif}[data-for],[data-send],.op{cursor:pointer}.k{margin-left:44px}[contenteditable],textarea{display:block;width:90%;min-height:40px;border:1px solid #888;white-space:pre-wrap}#bar{position:fixed;bottom:0;left:0;right:0;background:#eee;padding:8px}</style>
+<h1>评论管理</h1><div class="picked"><span>第八期 自由与选择</span><button>选择作品</button></div><div id="list"></div><script>
+const K = "bottom" + '：', me = { n: '主理人', x: '' }, list = document.getElementById('list'), sent = window.__sent = [];
+const data = [{ n: '张三', x: K + '人有没有自由？', kids: [{ n: '李四', x: K + '没有吧' }, { n: '王五', x: K + '那这个空间有多大？' }] }, { n: '孙七', x: K + '认不出的', odd: true }, { n: '赵六', x: K + '讲得真好' }, { n: '周八', x: K + '讲得真好', k: K + '另一个人' }, { n: '吴九', x: K + '回过的', kids: [{ n: '主理人', x: '谢谢', own: true }] }];
+const key = o => o.k || o.x, own = o => o.own ? '<span>作者</span>' : ''; // 两个人写了同样的字，测试用 k 分开
+const show = o => o.odd ? '<svg width="200" height="22"><text y="16">' + o.x + '</text></svg>' : o.x; // 扩展读不到图形里的字，人还能选中
+let open = null; const flatAll = () => data.flatMap(d => [d, ...(d.kids || [])]), main = o => data.find(d => d === o || (d.kids || []).includes(o));
+const post = text => { sent.push([key(open), text]); const t = main(open); (t.kids = t.kids || []).push({ n: '主理人', x: text }); open = null; draw(); };
+document.addEventListener('click', e => { const f = e.composedPath()[0].closest('[data-for]'); if (f) { open = flatAll().find(o => key(o) === f.dataset.for); draw(); after(); } });
+let after = () => {};
+
+    document.body.insertAdjacentHTML('beforeend', '<div id="bar" hidden><div contenteditable="true" id="ed"></div><button data-send>发送</button></div>'); const bar = document.getElementById('bar'), ed = document.getElementById('ed');
+    const row = (o, p) => '<li' + (p ? ' class="k"' : '') + '>' + (p ? '<div><b class="nick">' + o.n + '</b> ' + own(o) + ' 回复 <b class="nick">' + p.n + '</b></div><div>' + o.x + '</div>' : '<div><a href="/user/1">' + o.n + '</a><span>' + (o.odd ? '' : '：') + show(o) + '</span></div>') + '<div><i>昨天 12:30</i> <button class="op" data-for="' + key(o) + '">回复</button></div></li>' + (o.kids || []).map(x => row(x, o)).join('');
+    const draw = () => { list.innerHTML = '<ul>' + data.map(o => row(o)).join('') + '</ul>'; bar.hidden = !open; ed.textContent = open ? '回复 @' + open.n + '：' : ''; };
+    after = () => setTimeout(() => { ed.focus(); const s = getSelection(); s.selectAllChildren(ed); s.collapseToEnd(); }, 100);
+    bar.querySelector('button').onclick = () => post(ed.innerText.replace(/^回复 @[^：]+：/, '').trim());
+draw(); window.__ready = true;</script>
