@@ -17,3 +17,6 @@ websockets>=13.0
 yt-dlp>=2026.10.21       # 通用分享链接解析/下载（抖音、B站、YouTube 等及通用媒体页）
 yt-dlp-ejs>=0.8.0        # yt-dlp YouTube JS 挑战求解脚本（配合内置 Node 解锁 1080p/4K 高清流）
 imageio-ffmpeg>=0.5.1    # 内置 ffmpeg 兜底：仅音频提取与分离音视频流合并
+sherpa-onnx==2.0.4       # 本机转写与配音（视频剪辑页）
+numpy>=1.26              # 本机转写与配音的声音处理
+jieba>=0.42.1            # 字幕断句时不拆开词语

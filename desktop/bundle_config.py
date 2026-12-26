@@ -4,7 +4,7 @@ from pathlib import Path
 # Optional imports in Pillow, pywebview and download libraries must not pull
 # unrelated toolkits/scientific stacks out of a developer's build environment.
 EXCLUDED_MODULES = (
-    "cv2", "numpy", "scipy", "pandas", "matplotlib", "IPython", "pytest",
+    "cv2", "scipy", "pandas", "matplotlib", "IPython", "pytest",
     "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy", "cefpython3",
 )
 
@@ -15,7 +15,7 @@ def dependency_options(target):
         options += ["--exclude-module", package]
     for package in ("app", "xhshow", "uvicorn", "websockets", "yt_dlp_ejs"):
         options += ["--collect-submodules", package]
-    for package in ("app", "patchright", "xhshow", "imageio_ffmpeg", "tzdata", "webview", "yt_dlp_ejs", "certifi"):
+    for package in ("app", "patchright", "xhshow", "imageio_ffmpeg", "tzdata", "webview", "yt_dlp_ejs", "certifi", "jieba"):
         options += ["--collect-data", package]
     options += ["--hidden-import", "socksio"]
     # collect-all used to copy distribution metadata implicitly. Preserve
@@ -25,6 +25,9 @@ def dependency_options(target):
         options += ["--copy-metadata", distribution]
     # CFFI/.NET loaders use native libraries resolved at runtime.
     for package in (("curl_cffi", "clr_loader", "pythonnet") if target == "windows" else ("curl_cffi",)):
+        options += ["--collect-all", package]
+    # 本机转写与配音（视频剪辑页）带有原生库。
+    for package in ("sherpa_onnx", "sherpa_onnx_core"):
         options += ["--collect-all", package]
     if target == "windows":
         options += ["--hidden-import", "pystray._win32", "--hidden-import", "webview.platforms.edgechromium"]

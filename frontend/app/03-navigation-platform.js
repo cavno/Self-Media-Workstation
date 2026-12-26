@@ -198,6 +198,12 @@ const PAGE_META = {
   accounts: {
     title: "账号矩阵", desc: "按跨平台人设组管理多账号，支持异常快筛、批量配代理与连续扫码补登。"
   },
+  inbox: {
+    title: "评论回复", desc: "在账号窗口里打开自己的评论页，AI 归类、预判意图并拟好回复，由人点“发送”。"
+  },
+  studio: {
+    title: "视频剪辑与配音", desc: "转写成文稿，按文稿剪辑，加字幕，用 AI 声音配音。语音处理都在本机完成。"
+  },
   "risk-control": {
     title: "风控中心", desc: "统一管理风控规则，查看账号状态、触发原因、恢复进度与事件记录。"
   },
@@ -1118,9 +1124,11 @@ function switchTab(name, pushHistory = false) {
   if (name === "tiktok-tools") populateTikTokAccounts();
   if (name === "youtube-tools") populateYouTubeToolsAccounts();
   if (name === "queue") refreshTaskQueue();
+  if (name === "inbox") Inbox.enter();
+  if (name === "studio") Studio.enter();
   if (name === "risk-control") refreshRiskCenter();
   if (name === "notifications") { refreshChannels(); refreshNotificationHistory(true); refreshWebhooks(); }
-  if (changed && !["agent", "hub", "share-download", "link-convert", "collections", "queue", "risk-control", "notifications", "settings"].includes(name)) loop();
+  if (changed && !["agent", "hub", "share-download", "link-convert", "collections", "queue", "risk-control", "notifications", "settings", "inbox", "studio"].includes(name)) loop();
 }
 
 

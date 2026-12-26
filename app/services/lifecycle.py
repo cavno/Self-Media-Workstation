@@ -158,6 +158,8 @@ async def lifespan(app: FastAPI):
         init_db(app_runtime.cfg.db_path)
         from app.agent.runtime import recover_interrupted, shutdown as shutdown_agent
         recover_interrupted()
+        from app.smart.studio import recover as recover_studio
+        recover_studio()
         try:
             from app.transcript.pipeline import recover_interrupted_transcripts
             recovered_tr = recover_interrupted_transcripts()
