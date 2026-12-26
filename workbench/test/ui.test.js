@@ -10,13 +10,16 @@ const serve = require('./serve.js'), out = process.argv[2];
   await pg.goto(url); await B('载入演示数据').click(); await see('显示 7 条'); await pg.getByRole('button', { name: /让 AI 归类并拟答 6 条/ }).click();
   await pg.locator('.c', { hasText: '这位是谁' }).click(); await see('主理人是示例主理人'); await see('自动检查没有发现问题'); await see('已解答 0/3');
   await pg.waitForFunction(() => !/排队中|正在/.test(document.querySelector('.list').textContent)); await shot('inbox');
+  // 预判显示在归类旁边，可以按意图筛选，猜错了可以改
+  await pg.locator('.c .aim', { hasText: '想参加或购买' }).first().waitFor(); await pg.selectOption('#f-aim', 'debate'); await see('显示 2 条'); await pg.selectOption('#f-aim', ''); await see('显示 7 条');
+  const g = pg.locator('#detail .guess'); assert.match(await g.innerText(), /AI 预判意图[^]*想参加或购买[^]*动机：可能/); await g.getByRole('button', { name: '改', exact: true }).click(); await pg.selectOption('#m-k', 'ask'); await pg.locator('#m-why').fill('可能只是打听'); await B('确定').click(); await see('预判意图（全部角色改过）'); assert.match(await g.innerText(), /想弄明白[^]*可能只是打听/);
   // 改稿：编辑中不丢字，编造的数字拦住批准，保存后是新版本
   const ta = pg.locator('textarea[data-draft]'), t0 = await ta.inputValue(); await ta.fill(t0 + '学费 88 元。'); await see('数字 88 没有依据'); assert.ok(await B('批准这一版').isDisabled());
   await B('放弃修改').click(); await ta.fill(t0 + '谢谢提问。'); await B('保存为新版本').click(); await pg.locator('.box.now', { hasText: '第 2 版' }).waitFor();
   await B('批准这一版').click(); await see('待核验'); await B('登记模拟发布').click(); await B('确定').click(); await B('核验').click(); await pg.getByLabel('确实在原评论下面').check(); await pg.getByLabel('平台上的文字与登记的一致').check(); await B('确认已发布').click(); await see('已解答 2/3');
   // 待办：认领后仍未结
   await pg.getByRole('button', { name: /^人工待办/ }).click(); await see('未分配'); await shot('todo'); const n = await B('认领').count(); await B('认领').first().click(); await see('我负责的'); assert.equal(await B('认领').count(), n - 1);
-  await B('复盘').click(); await see('实质解答'); await shot('report'); await B('知识库').click(); await see('K05'); await see('已过期'); await shot('kb');
+  await B('复盘').click(); await see('实质解答'); await see('其中 1 条由人改过'); await shot('report'); await B('知识库').click(); await see('K05'); await see('已过期'); await shot('kb');
   // 换成只有演示甲权限的运营
   await pg.selectOption('#who', 'd-ops'); await see('内部资料，仅有权限的角色可见'); assert.equal(await pg.getByText('内部样本甲').count(), 0); await B('收件箱').click(); await see('共 6 条'); assert.equal(await pg.getByText('这一期谁讲的').count(), 0); assert.equal(await B('批准这一版').count(), 0);
   await pg.selectOption('#who', 'd-all');
@@ -42,6 +45,6 @@ const serve = require('./serve.js'), out = process.argv[2];
   await pg.selectOption('#env', { label: '甲项目' }); await see('共 1 条'); await pg.locator('.c').first().click();
   for (const [w, s] of [[390, 'phone'], [720, 'pane']]) { await pg.setViewportSize({ width: w, height: 800 }); for (const v of ['收件箱', '知识库', 'AI 测试', '复盘', '设置']) { await B(v).click(); assert.ok(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('#main').scrollWidth <= innerWidth), v + w + ' 横向溢出'); } await B('收件箱').click(); await shot(s); if (w === 390) { await B('返回列表').click(); await shot('phone-list'); } }
   await pg.emulateMedia({ colorScheme: 'dark' }); await pg.setViewportSize({ width: 1280, height: 860 }); await shot('dark');
-  const g = await br.newPage(); await g.goto(url + '?guest'); await g.getByText('演示项目').first().waitFor({ state: 'attached' }); assert.equal(await g.locator('#env option', { hasText: '新建' }).count(), 0);
+  const gp = await br.newPage(); await gp.goto(url + '?guest'); await gp.getByText('演示项目').first().waitFor({ state: 'attached' }); assert.equal(await gp.locator('#env option', { hasText: '新建' }).count(), 0);
   assert.deepEqual(errs, []); console.log('网页流程全部通过'); await br.close(); srv.close();
 })().catch(e => { console.error(e); process.exit(1); });

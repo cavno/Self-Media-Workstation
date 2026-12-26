@@ -13,7 +13,7 @@
   // 只记账号和作品标题，按项目分开。评论每次都向工作台要
   let mem = {}; try { mem = JSON.parse(localStorage.getItem('panel')) || {}; } catch (e) { /* 读不到就从头来 */ }
   const keep = () => localStorage.setItem('panel', JSON.stringify(mem));
-  const P = { wb: null, page: null, win: 0, hi: null, env: '', read: null, same: null, cur: '', cards: {}, board: [], tab: 'todo', keys: {}, edits: {}, whole: {}, chk: {}, notes: {}, next: {}, pace: { k: '', at: 0 }, doing: '', titleOk: true, sure: '', heads: [], report: null, naming: false };
+  const P = { wb: null, page: null, win: 0, hi: null, env: '', read: null, same: null, cur: '', cards: {}, board: [], tab: 'todo', keys: {}, edits: {}, whole: {}, chk: {}, notes: {}, next: {}, pace: { k: '', at: 0 }, doing: '', titleOk: true, sure: '', heads: [], report: null, naming: false, aim: null };
   const mine = () => { const k = 'p:' + P.env; return mem[k] || (mem[k] = { acc: '', title: '' }); };
   const title = () => mine().title.replace(/\s+/g, ' ').trim();
   const acc = () => { const l = (P.hi && P.hi.accs) || []; return l.find(x => x.acc === mine().acc) || l.find(x => !x.paused) || l[0]; };
@@ -74,7 +74,7 @@
   async function pull() {
     clearTimeout(pollT);
     const hi = P.wb ? await ask('hello', { site: P.page ? P.page.hi : '' }, 5000).catch(() => ({ wait: true, why: '工作台还没有回应' })) : null;
-    if (hi && hi.env != null && hi.env !== P.env) { P.env = hi.env; P.cards = {}; P.board = []; P.cur = ''; P.read = P.same = P.report = null; P.notes = {}; P.next = {}; P.naming = false; }
+    if (hi && hi.env != null && hi.env !== P.env) { P.env = hi.env; P.cards = {}; P.board = []; P.cur = ''; P.read = P.same = P.report = null; P.notes = {}; P.next = {}; P.naming = false; P.aim = null; }
     P.hi = hi;
     if (hi && hi.ok) {
       P.board = title() ? await ask('board', { acc: acc().acc, title: title() }).catch(() => P.board) : [];
@@ -177,6 +177,12 @@
     <div class="row">${b('send', P.doing === 'send' ? '正在交给工作台' : P.hi.ai ? '让 AI 拟答' : '读入，自己写', 'go', '', !title())}${b('bysel', '改用选中的文字')}</div>
     <label class="ck"><input type="checkbox" id="auto"${mem.auto ? ' checked' : ''}><span>以后点“回复”就直接拟答</span></label></section>`;
 
+  // AI 对这个人的预判：想得到什么，可能为什么这样说。猜错了可以改
+  function hunch(c) {
+    const g = c.aim, e = P.aim && P.aim.id === c.id ? P.aim : null; if (!g) return '';
+    if (!e) return `<div class="aim"><div class="row"><span class="small">${g.by ? `预判意图（${h(g.by)}改过）` : 'AI 预判意图'}</span><b>${h(g.label)}</b>${c.can.edit && P.hi.aims ? b('aim', '改', 'link', c.id) : ''}</div>${g.why ? `<p class="small">动机：${h(g.why)}</p>` : ''}</div>`;
+    return `<div class="aim"><label>意图，对方想得到什么<select id="aim-k">${P.hi.aims.map(([k, t]) => `<option value="${h(k)}"${k === e.k ? ' selected' : ''}>${h(t)}</option>`).join('')}</select></label><label>动机，可能为什么这样说（选填）<input id="aim-why" maxlength="120" value="${h(e.why)}"></label><div class="row">${b('aimok', '保存', 'go', c.id)}${b('aimno', '取消', '', c.id)}</div></div>`;
+  }
   const handText = c => P.edits[c.id] != null ? P.edits[c.id] : c.stage === 'human' && c.draft ? bare(c.draft.text) : '';
   function card(c) {
     if (c.stage === 'lost') return `<section class="now"><p>这条已经不在工作台里。</p><div class="row">${b('close', '收起')}</div></section>`;
@@ -212,7 +218,7 @@
     else if (s === 'source') x = `<p>这条以前录入过，来源还没核对：${h(c.note)}</p><div class="row">${wb()}</div>`;
     else x = `<p>已经处理完。${h(c.note)}</p>`;
     const tip = n ? box(n.k, n.t, n.acts.map(([a, t]) => b(a, t, '', id)).join('')) : '', nx = after(id);
-    return `<section class="now" id="now"><div class="row">${mark(s)}${(c.kinds || []).filter(k => k !== STAGE[s][0]).map(k => `<span class="tag">${h(k)}</span>`).join('')}<span class="grow"></span>${nx && nx !== id ? b('show', '下一条', 'link', nx) : ''}${b('close', '收起', 'link')}</div>${c.title && c.title !== title() ? `<p class="small">作品：${h(c.title)}</p>` : ''}${over(c.above)}<p class="orig">${h(c.text)}</p>
+    return `<section class="now" id="now"><div class="row">${mark(s)}${(c.kinds || []).filter(k => k !== STAGE[s][0]).map(k => `<span class="tag">${h(k)}</span>`).join('')}<span class="grow"></span>${nx && nx !== id ? b('show', '下一条', 'link', nx) : ''}${b('close', '收起', 'link')}</div>${c.title && c.title !== title() ? `<p class="small">作品：${h(c.title)}</p>` : ''}${over(c.above)}<p class="orig">${h(c.text)}</p>${hunch(c)}
       ${P.same && P.same.id === id ? box('', '这个作品下已经有同样文字的评论，就是下面这条。如果是另一个人写的，另算一条。', b('again', '另算一条')) : ''}
       ${x}${tip}${next}${o && o.drop && s !== 'busy' ? `<div class="row">${b('drop', '读错了，删掉这条', 'link', id)}</div>` : ''}</section>`;
   }
@@ -223,7 +229,7 @@
     const top = P.tab === 'skip' && l.length ? `<div class="row">${b('skipall', `看过了，这 ${l.length} 条都不用回`)}</div>` : P.tab === 'todo' && left.length && P.hi.ai ? box('', `${left.length} 条还没有 AI 的回复${why ? `：${why.why}` : '。'}`, `<div class="row">${b('redoall', `让 AI 处理这 ${left.length} 条`)}${why ? b('config', 'AI 设置', 'link') : ''}</div>`) : '';
     const none = { todo: P.hi.doing ? 'AI 正在处理，写好的会出现在这里。' : '没有等着看的回复。', hand: '没有待定的评论。AI 归纳不了的、要由人决定的会放在这里。', skip: '没有建议不回复的评论。', done: '还没有处理完的评论。' };
     return `<section class="list"><div class="tabs" role="group" aria-label="分组">${Object.entries(TABS).map(([k, t]) => `<button type="button" data-a="tab" data-id="${k}" aria-pressed="${P.tab === k}"${k === 'hand' && n(k) ? ' class="warn"' : ''}>${t} ${n(k)}</button>`).join('')}</div>${top}
-      ${l.map(r => { const k = main(r), t = P.tab !== 'done' && k !== kind ? `<h3>${h(k)}</h3>` : ''; kind = k; return `${t}<button type="button" class="one" data-a="show" data-id="${h(r.id)}"${r.id === P.cur && !P.read ? ' aria-current="true"' : ''}><span class="t">${['review', 'human', 'noreply', 'done'].includes(r.stage) ? '' : mark(r.stage) + ' '}${h(r.text)}</span>${r.why || r.reply ? `<span class="s">${h(r.why || r.reply)}</span>` : ''}</button>`; }).join('') || `<p class="small">${none[P.tab]}</p>`}</section>`;
+      ${l.map(r => { const k = main(r), t = P.tab !== 'done' && k !== kind ? `<h3>${h(k)}</h3>` : ''; kind = k; return `${t}<button type="button" class="one" data-a="show" data-id="${h(r.id)}"${r.id === P.cur && !P.read ? ' aria-current="true"' : ''}><span class="t">${['review', 'human', 'noreply', 'done'].includes(r.stage) ? '' : mark(r.stage) + ' '}${h(r.text)}</span>${r.aim || r.why || r.reply ? `<span class="s">${r.aim ? `<b>${h(r.aim)}</b> ` : ''}${h(r.why || r.reply)}</span>` : ''}</button>`; }).join('') || `<p class="small">${none[P.tab]}</p>`}</section>`;
   }
   const foot = () => `<section class="foot"><details id="help"><summary>认不出评论时</summary><p class="small">在页面上选中评论文字，再点下面的按钮，也能拟答。</p>${b('bysel', '用选中的文字')}
     <p class="small">如果一直认不出，先在页面上点一次那个“回复”，再复制页面结构，发给维护扩展的人。里面只有标签、样式名和字数，没有评论和昵称。</p>${b('outline', '复制页面结构')}</details></section>`;
@@ -304,6 +310,8 @@
     async skip(id) { const next = after(id); put(await ask('skip', { id })); delete P.notes[id]; delete P.edits[id]; if (next) await go(next); await sync(); say('登记为不用回'); },
     async skipall() { const r = await ask('skipAll', { ids: ids() }, 120000); P.cur = ''; await sync(); say(`${r.n} 条登记为不用回`); }, async redoall() { await ask('again', { ids: ids(r => ['error', 'idle'].includes(r.stage)) }); await sync(); },
     own(id) { P.edits[id] = P.edits[id] || ''; }, nowrite(id) { delete P.edits[id]; },
+    aim(id) { const g = P.cards[id].aim; P.aim = { id, k: g.k, why: g.why }; }, aimno() { P.aim = null; },
+    async aimok(id) { const c = await ask('aim', P.aim); put(c); P.aim = null; await sync(); if (c.stage === 'review' && c.can.ai) note(id, '', '预判改好了。点“重新拟答”，会按新的预判来写。'); else say('预判改好了'); },
     async drop(id) { const next = after(id); await ask('drop', { id }); delete P.cards[id]; await go(next); await sync(); say('已从工作台删除这一条'); },
     tab(t) { P.tab = t; }, async show(id) { await go(id); render(); reveal(); }, close() { P.cur = ''; P.read = P.same = null; }, async outline() { await navigator.clipboard.writeText((await page('outline')).text); say('已复制页面结构'); },
   };
@@ -315,7 +323,7 @@
   let typeT;
   function onInput(e) {
     const t = e.target; if (composing) return;
-    if (t.id === 'read') P.read.text = t.value;
+    if (t.id === 'read') P.read.text = t.value; else if (P.aim && t.id === 'aim-k') P.aim.k = t.value; else if (P.aim && t.id === 'aim-why') P.aim.why = t.value;
     else if (t.id === 'title') { mine().title = t.value; keep(); P.titleOk = P.naming = true; P.report = null; P.cur = ''; clearTimeout(typeT); typeT = setTimeout(sync, 300); }
     else if (t.id === 'auto') { mem.auto = t.checked; keep(); } else if (t.id === 'whole') P.whole[t.dataset.id] = t.checked;
     else if (t.id === 'hand') {

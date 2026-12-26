@@ -32,7 +32,7 @@
       const accs = proj().accounts.filter(a => a.startsWith(PLATFORM + '/') && can('import', a));
       if (!accs.length) return no(`这个项目里没有你能录入的${PLATFORM}账号，先到工作台“设置”里添加账号或权限`, { use: live });
       const doing = Object.values(S.busy);
-      return Object.assign({ ok: true, user: me().name, ai: E.ready(), aiName: E.name(), aiWhy: E.ready() ? '' : E.why(), aiWait: E.pref.from === 'agy' && E.agy.state === 'wait', doing: doing.length, sorting: doing.filter(x => x === '正在归类').length, writing: doing.filter(x => x === '正在写回复').length,
+      return Object.assign({ ok: true, user: me().name, ai: E.ready(), aims: Object.entries(C.AIM), aiName: E.name(), aiWhy: E.ready() ? '' : E.why(), aiWait: E.pref.from === 'agy' && E.agy.state === 'wait', doing: doing.length, sorting: doing.filter(x => x === '正在归类').length, writing: doing.filter(x => x === '正在写回复').length,
         accs: accs.map(acc => ({ acc, agreed: agreed(acc), paused: proj().paused.includes(acc), today: sentToday(acc), works: works(acc) })) }, base);
     }
 
@@ -57,7 +57,7 @@
       let done = 0; const mine = C.visible(list('comments'), ctx()).filter(c => C.acct(c) === acc && c.workTitle === title && !c.purged).sort((a, b) => b.importedAt - a.importedAt || (a.ord || 0) - (b.ord || 0));
       return mine.map(c => ({ c, stage: stageOf(c) })).filter(x => !['sent', 'done'].includes(x.stage) || ++done <= 40).slice(0, 400).map(({ c, stage }) => {
         const d = C.currentDraft(c), sent = [...c.drafts].reverse().find(x => x.ext.status === '已核验');
-        return { id: c.id, stage, kinds: kinds(c), text: c.text.slice(0, 90), reply: bare(d ? d.text : sent ? sent.ext.posted : '').slice(0, 70), why: (stage === 'error' ? S.errs[c.id] : stage === 'busy' ? S.busy[c.id] : stage === 'human' ? tasksOf(c).map(t => t.why).join('；') : '').slice(0, 80) };
+        return { id: c.id, stage, kinds: kinds(c), aim: c.aim && c.aim.k !== 'none' ? C.AIM[c.aim.k] : '', text: c.text.slice(0, 90), reply: bare(d ? d.text : sent ? sent.ext.posted : '').slice(0, 70), why: (stage === 'error' ? S.errs[c.id] : stage === 'busy' ? S.busy[c.id] : stage === 'human' ? tasksOf(c).map(t => t.why).join('；') : '').slice(0, 80) };
       });
     }
 
@@ -65,7 +65,7 @@
     function card(c) {
       const id = c.id, a = C.acct(c), d = C.currentDraft(c), stage = stageOf(c), done = [...c.drafts].reverse().find(x => x.ext.status === '已核验'), tasks = tasksOf(c), free = tasks.every(t => !t.owner);
       return {
-        id, stage, kinds: kinds(c), title: c.workTitle, text: c.text, above: c.above || '', mark: c.mark || '', time: c.atText || '', busy: S.busy[id] || '', err: S.errs[id] || '', tasks, staff: lab('staff'),
+        id, stage, kinds: kinds(c), aim: c.aim ? { k: c.aim.k, label: C.AIM[c.aim.k], why: c.aim.why, by: c.aim.by === 'AI' ? '' : c.aim.by } : null, title: c.workTitle, text: c.text, above: c.above || '', mark: c.mark || '', time: c.atText || '', busy: S.busy[id] || '', err: S.errs[id] || '', tasks, staff: lab('staff'),
         note: stage === 'done' ? (c.items.find(i => i.final) || {}).final || '' : c.why || '', posted: done ? done.ext.posted : '', unsure: c.items.some(i => i.flags.includes('unsure')),
         draft: d ? { n: d.n, text: d.text, label: lab(d.persona), state: d.state, why: d.why, via: d.via || '', failed: d.ext.status === '失败', notes: d.notes, checks: checks(c, d, d.text), cites: d.cites.map(x => { const s = srcOf(x); return { where: s ? s.loc : x.id + ' 资料不存在', quote: x.quote }; }) } : null,
         can: { ai: E.ready() && can('analyze', a), edit: can('edit', a), hand: can('edit', a) && (!waiting(c) || (can('task', a) && free)), review: can('review', a), copy: can('copy', a), ext: can('ext', a), drop: canDrop(c) },
@@ -130,6 +130,8 @@
       check: ({ id, n, text }) => { const c = must(id); return checks(c, now1(c, n), clean(text)); },
       // 真人写的回复，边写边检查
       trial: ({ id, text }) => { const t = bare(clean(text)); return t ? checks(must(id), { persona: 'staff', cites: [], cover: [] }, `【${lab('staff')}】${t}`) : []; },
+      // 人觉得预判不对，改一下。重新拟答时按改过的写
+      async aim({ id, k, why }) { return card(await acts(id, [['setAim', { k, why: clean(why) }]])); },
       redo({ id }) { const c = must(id); C.need(ctx(), 'analyze', C.acct(c)); if (!E.ready()) fail(E.why() + '。现在可以自己写'); enqueue([id]); },
       // 没写成的，连不上时停下的，一起重来
       again({ ids }) { const l = ids.map(must).filter(c => can('analyze', C.acct(c)) && ['error', 'idle'].includes(stageOf(c))); if (!E.ready()) fail(E.why()); enqueue(l.map(c => c.id)); },
@@ -187,7 +189,7 @@
     const ready = () => send({ ready: 1 });
 
     // ---- 设置页 ----
-    const box = () => `<section><h2>浏览器扩展</h2><p>在${PLATFORM}评论页旁边打开侧栏，点“读入页面上的评论”，AI 归类并写好回复，归纳不了的标为待定，由人来写。看过后点“填入”，扩展打开那条评论的回复框并填好，再由人点${PLATFORM}的“发送”。</p>
+    const box = () => `<section><h2>浏览器扩展</h2><p>在${PLATFORM}评论页旁边打开侧栏，点“读入页面上的评论”，AI 归类、预判对方的意图并写好回复，归纳不了的标为待定，由人来写。看过后点“填入”，扩展打开那条评论的回复框并填好，再由人点${PLATFORM}的“发送”。</p>
       <p class="small">只在人点的时候读，只读页面上已经显示的，不翻页，不在后台读，也不会自己发送。用的时候，这个网页要在同一个浏览器里开着。</p>
       ${demo() ? '<p class="small">演示项目配扩展自带的练习页使用，不涉及真实账号。</p>' : `<p class="small">${PLATFORM}的用户协议不允许用工具接入，公约不允许用脚本批量收集信息，账号有被限制的可能。先用小号试，账号注册人同意后再用到正式账号。</p>
       ${consents().map(x => `<p class="row"><b>${h(x.acc)}</b><span class="small">${h(x.by)}于 ${C.fmt(x.at)} 确认账号注册人知道并同意</span>${can('import', x.acc) || S.owner ? btn('extoff', '撤销', { acc: x.acc }, 'link') : ''}</p>`).join('') || '<p class="small">还没有账号确认使用。第一次用时，侧栏会要求确认。</p>'}`}</section>`;
