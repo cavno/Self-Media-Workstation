@@ -1,0 +1,27 @@
+{
+  "说明": "语音模型清单。按顺序尝试下载地址，下载后核对 sha256。",
+  "files": [
+    { "path": "vad/silero_vad.onnx", "size": 643854, "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+      "urls": ["https://www.modelscope.cn/models/xnnehang/k2-fsa-silero-vad/resolve/master/silero_vad.onnx", "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"] },
+    { "path": "paraformer/tokens.txt", "size": 75756, "sha256": "59aba8873a2ed1e122c25fee421e25f283b63290efbde85c1f01a853d83cb6e6",
+      "urls": ["https://www.modelscope.cn/models/xnnehang/sherpa-onnx-paraformer-zh-2023-09-14/resolve/master/tokens.txt", "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14/resolve/main/tokens.txt"] },
+    { "path": "paraformer/model.int8.onnx", "size": 243371218, "sha256": "f36a0433bcf096bd6d6f11b80a3ac8bed110bdca632fe0d731df8d1a84475945",
+      "urls": ["https://www.modelscope.cn/models/xnnehang/sherpa-onnx-paraformer-zh-2023-09-14/resolve/master/model.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14/resolve/main/model.int8.onnx"] },
+    { "path": "nano/Qwen3-0.6B/merges.txt", "size": 1671853, "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+      "urls": ["https://www.modelscope.cn/models/lorneluo/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/master/Qwen3-0.6B/merges.txt", "https://huggingface.co/csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/main/Qwen3-0.6B/merges.txt"] },
+    { "path": "nano/Qwen3-0.6B/tokenizer.json", "size": 11422654, "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "urls": ["https://www.modelscope.cn/models/lorneluo/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/master/Qwen3-0.6B/tokenizer.json", "https://huggingface.co/csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/main/Qwen3-0.6B/tokenizer.json"] },
+    { "path": "nano/Qwen3-0.6B/vocab.json", "size": 2776833, "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+      "urls": ["https://www.modelscope.cn/models/lorneluo/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/master/Qwen3-0.6B/vocab.json", "https://huggingface.co/csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/main/Qwen3-0.6B/vocab.json"] },
+    { "path": "nano/embedding.int8.onnx", "size": 155584380, "sha256": "95e61cd0c9c3b9543339a4cf973c95c116815e745ccc1e0285cbd81f76d18644",
+      "urls": ["https://www.modelscope.cn/models/lorneluo/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/master/embedding.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/main/embedding.int8.onnx"] },
+    { "path": "nano/encoder_adaptor.int8.onnx", "size": 237792748, "sha256": "f36dea2e30fbc33b5db1d7a7265cc976c5e5586c77b042d5adb1ad27c72db422",
+      "urls": ["https://www.modelscope.cn/models/lorneluo/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/master/encoder_adaptor.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/main/encoder_adaptor.int8.onnx"] },
+    { "path": "nano/llm.int8.onnx", "size": 600356593, "sha256": "dfbf9aa3be41bccc257587f151e15c63fbe1b549f2b517f5ccd5bdce3bf4322a",
+      "urls": ["https://www.modelscope.cn/models/lorneluo/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/master/llm.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30/resolve/main/llm.int8.onnx"] }
+  ],
+  "tts": [
+    { "path": "kokoro-int8-multi-lang-v1_1.tar.bz2", "size": 147082503, "sha256": "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c",
+      "urls": ["https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"] }
+  ]
+}

@@ -1,0 +1,81 @@
+"""给测试用的服务：真的 CreatorHub，加上一个仿写的评论页窗口和假的 agy。用法：serve.py <空文件夹> <端口>"""
+import json
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT, here = Path(__file__).resolve().parents[1], Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(ROOT))
+config = here / "config.yaml"
+if not config.exists():
+    config.write_text(f"storage:\n  db_path: {json.dumps(str(here / 'data' / 'test.db'))}\n", encoding="utf-8")
+os.environ["CREATORHUB_CONFIG_PATH"] = str(config)
+os.chdir(here)
+
+import uvicorn  # noqa: E402
+
+from app import runtime  # noqa: E402
+from app.db import get_session  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import DouyinAccount  # noqa: E402
+from app.smart import agy, sync  # noqa: E402
+
+FAKE = here / ("agy.cmd" if os.name == "nt" else "agy")
+FAKE.write_text(f'@"{sys.executable}" "{ROOT / "tests" / "fake_agy.py"}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "tests" / "fake_agy.py"}" "$@"\n', encoding="utf-8")
+FAKE.chmod(0o755)
+agy._find = lambda: str(FAKE)
+state = {"page": "nested", "tab": None}
+
+
+async def open_window(account_id: int, platform: str) -> dict:
+    """代替指纹浏览器：同样的网址，内容换成仿写的页面，不联网。"""
+    from patchright.async_api import async_playwright
+    if not state.get("browser"):
+        state["pw"] = await async_playwright().start()
+        exe = "/opt/pw-browsers/chromium"
+        state["browser"] = await state["pw"].chromium.launch(executable_path=exe if Path(exe).exists() else None)
+    context = await state["browser"].new_context()
+    html = (ROOT / "tests" / "pages" / f"{state['page']}.html").read_text(encoding="utf-8")
+    await context.route("**/*", lambda r: r.fulfill(body=html, content_type="text/html", headers={"content-security-policy": "script-src 'unsafe-inline'"}))
+    state["tab"] = await context.new_page()
+    await state["tab"].goto(sync.comment_page(platform))
+    runtime.open_browsers[account_id] = SimpleNamespace(context=context, active=True, page=state["tab"], close=context.close)
+    return {"ok": True}
+
+
+sync.open_window = open_window
+
+
+@app.post("/__test/account")
+async def account():
+    with get_session() as s:
+        a = DouyinAccount(platform="douyin", nickname="主理人", alias="演示账号", status="active")
+        s.add(a)
+        s.commit()
+        return {"id": a.id}
+
+
+@app.post("/__test/page/{name}")
+async def page(name: str):
+    state["page"] = name
+    runtime.open_browsers.clear()
+    return {}
+
+
+@app.post("/__test/send")
+async def send():
+    """扮演人：在窗口里点“发送”。"""
+    await state["tab"].locator("[data-send]").click()
+    return {}
+
+
+@app.get("/__test/sent")
+async def sent():
+    return await state["tab"].evaluate("window.__sent", isolated_context=False)
+
+
+app.router.routes.insert(0, app.router.routes.pop())
+for _ in range(3):
+    app.router.routes.insert(0, app.router.routes.pop(-1)) if app.router.routes[-1].path.startswith("/__test") else None
+uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[2]), log_level="warning")
