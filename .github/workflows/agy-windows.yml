@@ -1,0 +1,60 @@
+# 在 Windows 上测试连接程序和扩展：先用假的 agy，再用官方的 agy（模型换成本机的假服务，不登录）。改到相关文件时自动运行，也可以手动运行
+name: Agy 连接程序（Windows）
+on:
+  push:
+    paths: ["workbench/agy/**", "workbench/ext/**", "workbench/tools/build-ext.js", "workbench/test/windows.ui.test.js", ".github/workflows/agy-windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: workbench/agy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: workbench/agy/go.mod
+          cache-dependency-path: workbench/agy/go.sum
+      - name: 单元测试
+        run: go test -v ./...
+      - name: 装官方的 agy
+        if: ${{ !cancelled() }}
+        run: |
+          Invoke-WebRequest https://antigravity.google/cli/install.ps1 -OutFile $env:RUNNER_TEMP/install.ps1
+          & $env:RUNNER_TEMP/install.ps1
+      - name: 安装、使用、卸载
+        if: ${{ !cancelled() }}
+        env:
+          AGY_SETUP: "1"
+        run: go test -run Setup -v ./...
+      - name: 用官方的 agy 走一遍
+        if: ${{ !cancelled() }}
+        env:
+          AGY_REAL: "1"
+        run: go test -run Real -v ./...
+      - name: 在浏览器里从读入走到发送
+        if: ${{ !cancelled() }}
+        run: |
+          # 照人拿到安装包的样子：打成 zip，用资源管理器自带的解压放进一个文件夹
+          node ../tools/build-ext.js https://claude.ai/artifact/00000000-0000-4000-8000-0000000000a1 $env:RUNNER_TEMP/pack.zip
+          cd $env:RUNNER_TEMP
+          npm install --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          mkdir shots, "下载 解压"
+          $shell = New-Object -ComObject Shell.Application
+          $to = (Resolve-Path "下载 解压").Path
+          $shell.NameSpace($to).CopyHere($shell.NameSpace((Resolve-Path pack.zip).Path).Items(), 0x614)
+          Get-ChildItem $to
+          $env:NODE_PATH = "$env:RUNNER_TEMP/node_modules"
+          node $env:GITHUB_WORKSPACE/workbench/test/windows.ui.test.js $to $env:RUNNER_TEMP/shots
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
