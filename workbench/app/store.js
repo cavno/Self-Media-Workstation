@@ -40,6 +40,8 @@
         return next;
       });
     }
+    // 新建编号随机的文档，不会和别人撞上，不用先占租约
+    const create = (env, name, id, doc) => queue(`${where(env, name)}/${id}`, async () => { const next = Object.assign(C.clone(doc), { v: 1 }); await retry(() => col(env, name).doc(id).set(C.clone(next))); return next; });
     // 审计按天合并，每份最多 400 条
     function audit(env, now, by, what, denied) {
       const day = C.fmt(now, true);
@@ -60,7 +62,7 @@
     async function clear(env, names) {
       for (const n of names) { const s = await col(env, n).limit(1000).get(); for (const d of s.docs) await retry(() => col(env, n).doc(d.id).delete()); }
     }
-    return { mutate, audit, watch, watchProjects, remove, clear };
+    return { mutate, create, audit, watch, watchProjects, remove, clear };
   }
   const api = { open, Conflict, NAMES };
   root.Store = api;

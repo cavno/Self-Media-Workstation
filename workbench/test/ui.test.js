@@ -7,7 +7,7 @@ const serve = require('./serve.js'), out = process.argv[2];
   pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type() === 'error' && !/favicon|404/.test(m.text()) && errs.push(m.text()));
   const B = n => pg.getByRole('button', { name: n, exact: true }), shot = async n => out && pg.screenshot({ path: path.join(out, n + '.png') }), see = t => pg.getByText(t).first().waitFor({ timeout: 5000 });
   pg.setDefaultTimeout(6000); process.on('exit', () => errs.length && console.error('页面错误', errs.slice(0, 5)));
-  await pg.goto(url); await B('载入演示数据').click(); await see('显示 7 条'); await pg.getByRole('button', { name: /让 AI 处理 6 条/ }).click();
+  await pg.goto(url); await B('载入演示数据').click(); await see('显示 7 条'); await pg.getByRole('button', { name: /让 AI 归类并拟答 6 条/ }).click();
   await pg.locator('.c', { hasText: '这位是谁' }).click(); await see('主理人是示例主理人'); await see('自动检查没有发现问题'); await see('已解答 0/3');
   await pg.waitForFunction(() => !/排队中|正在/.test(document.querySelector('.list').textContent)); await shot('inbox');
   // 改稿：编辑中不丢字，编造的数字拦住批准，保存后是新版本
@@ -24,7 +24,10 @@ const serve = require('./serve.js'), out = process.argv[2];
   await B('知识库').click(); const k4 = pg.locator('.box', { hasText: 'K04' }); await k4.getByRole('button', { name: '更新内容' }).click(); await pg.locator('#m-body').fill('深圳 S1 场，2030 年 4 月 10 日 14 时，演示教室。'); await B('提交确认').click(); await k4.getByRole('button', { name: '确认生效' }).click(); await see('1 条留言引用过这份资料');
   // 失败可重试，留言内容按文字显示
   await B('收件箱').click(); await B('录入留言').click(); await pg.locator('#m-texts').fill('讲得真好！<img src=x onerror=window.__x=1>\n想报名，电话 13800000000。'); await pg.locator('#m-work').fill('W2'); await pg.locator('#m-day').fill('2030-04-01'); await pg.getByLabel(/我看过原位置/).check(); await pg.evaluate(() => { window.__fail = 1; });
-  await B('下一步').click(); await see('共 2 行'); await B('保存 2 条').click(); await pg.locator('.c', { hasText: '拟答失败' }).click(); await B('重试').click(); await pg.locator('.box.now').waitFor();
+  await B('下一步').click(); await see('共 2 行'); await B('保存 2 条').click(); const failed = pg.locator('.c', { hasText: '拟答失败' }), none = n => pg.waitForFunction(k => [...document.querySelectorAll('.c')].filter(x => x.textContent.includes('拟答失败')).length === k, n); await failed.nth(1).waitFor();
+  await failed.filter({ hasText: '讲得真好' }).click(); await B('重试').click(); await pg.locator('.box.now').waitFor(); await none(1); await failed.click(); await B('重试').click(); await none(0);
+  // 转给真人的，由人写回复，署名和 AI 分开；写完任务了结，再走审核
+  await B('人工回复').click(); await pg.locator('#m-text').fill('已经帮你登记，报名结果会在这里回复你。'); await B('保存，等待审核').click(); await see('署名 工作人员'); assert.match(await pg.locator('.box.now textarea').inputValue(), /^【工作人员】已经帮你登记/); await see('真人写回复：'); await B('批准这一版').click(); await see('对外结果：');
   assert.equal(await pg.evaluate(() => window.__x), undefined); assert.ok(!(await pg.evaluate(() => JSON.stringify([...window.__db.docs]))).includes('13800000000'));
   // AI 测试页能跑完并存结果
   await B('AI 测试').click(); await B('运行全部测试').click(); await see('最近一次'); await shot('aitest'); assert.ok(await pg.evaluate(() => JSON.parse(window.__db.docs.get('work/demo/aitests/latest')).rows.length === Demo.TESTS.length));
