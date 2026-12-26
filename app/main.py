@@ -10,6 +10,7 @@ from . import runtime
 from .api import register_routes
 from .local_access import LocalAccessMiddleware
 from .logging_setup import RequestLoggingMiddleware
+from .remote_access import RemoteAccessMiddleware
 from .services.lifecycle import lifespan
 
 WEB_DIR = runtime.WEB_DIR
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
     application = FastAPI(title="CreatorHub", lifespan=lifespan)
     application.add_middleware(LocalAccessMiddleware)
     application.add_middleware(RequestLoggingMiddleware, cfg_getter=lambda: runtime.cfg)
+    application.add_middleware(RemoteAccessMiddleware)      # 最后加的在最外层
     register_routes(application)
     application.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
     return application

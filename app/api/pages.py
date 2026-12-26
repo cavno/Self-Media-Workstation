@@ -18,6 +18,9 @@ async def index():
     if os.environ.get("CREATORHUB_DESKTOP") == "1":
         html = html.replace('data-guide-base="https://3441293738.github.io/creatorhub/guide/"',
                             'data-guide-base="/guide/"')
+    from app.remote_access import enabled
+    if enabled():
+        html = html.replace("<html ", '<html data-remote="1" ', 1)
     # Version all local UI assets, including pre-paint appearance boot, CSS and favicons.
     try:
         for asset in ("app.js", "submissions.js", "appearance.js", "appearance.css", "workspace-ui.js", "workbench.js", "workbench.css", "agent.css", "favicon.svg", "favicon.ico"):

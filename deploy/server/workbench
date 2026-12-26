@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# 服务器上的工作台管理命令
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+. /etc/workbench/env
+TLS=/etc/workbench/tls
+
+case "${1:-}" in
+  password)
+    while :; do
+      read -rsp "设一个登录密码（至少 10 位，输入时不显示）：" a; echo
+      read -rsp "再输一遍：" b; echo
+      [ "$a" = "$b" ] || { echo "两次不一样，重来"; continue; }
+      printf '%s\n' "$a" | (cd /var/lib/workbench && runuser -u workbench -- env PYTHONPATH="$CODE" PYTHONDONTWRITEBYTECODE=1 CREATORHUB_CONFIG_PATH=/var/lib/workbench/config.yaml "$CODE/.venv/bin/python" -m app.remote_access) && break
+    done
+    echo "密码已设好，之前登录的设备都要重新登录" ;;
+  update)
+    git -C "$CODE" pull --ff-only
+    exec bash "$CODE/deploy/server/install.sh" ;;
+  cert)
+    if [[ $ADDRESS =~ ^[0-9.]+$ ]]; then who=(--ip-address "$ADDRESS" --preferred-profile shortlived); else who=(-d "$ADDRESS"); fi
+    /opt/workbench-certbot/bin/certbot certonly -n -q --agree-tos --register-unsafely-without-email --keep-until-expiring --cert-name workbench \
+      --webroot -w /var/www/workbench "${who[@]}" ${CERTBOT_EXTRA:-} || { echo "证书没有申请下来，原因见 /var/log/letsencrypt/letsencrypt.log"; exit 1; }
+    ln -sfn /etc/letsencrypt/live/workbench/fullchain.pem "$TLS/cert.pem"
+    ln -sfn /etc/letsencrypt/live/workbench/privkey.pem "$TLS/key.pem"
+    systemctl reload nginx ;;
+  backup)
+    out=/root/workbench-$(date +%Y%m%d-%H%M).tar.gz
+    systemctl stop workbench; trap 'systemctl start workbench' EXIT
+    (umask 077; tar -czf "$out" -C /var/lib --exclude=workbench/data/smart/models --exclude=workbench/.cache workbench)
+    echo "已备份到 $out。里面有账号的登录信息，不要发给别人" ;;
+  restart) systemctl restart workbench-screen workbench ;;
+  log) journalctl -u workbench -n "${2:-100}" --no-pager ;;
+  status) systemctl --no-pager --lines=0 status workbench-screen workbench nginx || true; free -h; df -h / ;;
+  *) echo "用法：workbench password（改密码）| update（更新）| restart（重启）| cert（申请证书）| backup（备份）| log（看日志）| status（看状态）" ;;
+esac

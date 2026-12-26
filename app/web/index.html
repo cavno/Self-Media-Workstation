@@ -5653,6 +5653,16 @@
   .st-out { flex-direction:column; align-items:stretch; }
   .st-out video { width:100%; }
 }
+/* 放在服务器上用 */
+html:not([data-remote]) .remote-only, html[data-remote] .local-only { display:none !important; }
+.desk { position:fixed; inset:0; z-index:390; display:grid; grid-template:auto minmax(0,1fr) / minmax(0,1fr); background:var(--bg); }
+.desk-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:8px 14px; background:var(--surface); border-bottom:1px solid color-mix(in srgb,var(--line) 46%,transparent); }
+#desk-say { flex:1 1 200px; font-size:12.5px; color:var(--mut); }
+#desk-type { display:flex; gap:6px; flex:0 1 380px; min-width:0; margin:0; }
+@media (max-width:640px) { .remote-only .remote-label { display:none; } }
+#desk-type input { flex:1; min-width:0; }
+#desk-screen { overflow:hidden; background:#1b1d23; }
+.desk-open { overflow:hidden; }
 </style>
 <link rel="stylesheet" href="/static/appearance.css">
 <link rel="stylesheet" href="/static/workbench.css">
@@ -5779,6 +5789,8 @@
         <span class="act-mini-bar" id="activity-trigger-bar" aria-hidden="true"><i></i></span>
       </button>
       <button class="ghost theme-cycle-btn" id="theme-cycle-btn" type="button" aria-label="切换画面主题" title="画面主题：跟随系统（点击切换）"><svg aria-hidden="true"><use href="#i-monitor"/></svg></button>
+      <button class="ghost remote-only" type="button" onclick="Desk.open()" aria-label="账号窗口" title="查看和操作服务器上的账号窗口"><svg aria-hidden="true"><use href="#i-qr"/></svg><span class="remote-label">账号窗口</span></button>
+      <button class="ghost remote-only" type="button" onclick="Desk.leave()" aria-label="退出登录" title="退出登录"><svg aria-hidden="true"><use href="#i-login"/></svg></button>
       <span class="engine" id="engine-status" role="status" aria-live="polite" title="服务已连接 · 后台任务引擎运行中"><span class="dot live"></span><span class="engine-label">服务已连接</span></span>
     </div>
   </div>
@@ -9861,7 +9873,7 @@
           <input type="file" id="st-file" class="filepick-input" accept="video/*,.mkv,.flv,.ts" aria-label="选择视频">
           <div class="filepick-cta"><svg><use href="#i-plus"/></svg><span id="st-file-text"><b>选择视频</b> 或拖到这里</span></div>
         </div>
-        <div class="row"><input id="st-path" placeholder="大文件可以直接填本机路径，不用复制，例如 D:\录像\第一讲.mp4" aria-label="本机视频路径"><button type="button" class="ghost" onclick="Studio.local()">打开</button></div>
+        <div class="row local-only"><input id="st-path" placeholder="大文件可以直接填本机路径，不用复制，例如 D:\录像\第一讲.mp4" aria-label="本机视频路径"><button type="button" class="ghost" onclick="Studio.local()">打开</button></div>
         <div id="st-projects"></div>
       </div>
     </div>

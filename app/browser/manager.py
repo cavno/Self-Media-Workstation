@@ -1503,7 +1503,8 @@ class BrowserManager:
         # Patchright 默认会添加 --no-sandbox。Windows 的 Chrome 通常可以正常
         # 使用沙箱，优先显式开启；若主机因权限/Administrator 环境导致沙箱闪退，
         # 下方捕获异常后自动关闭沙箱回退重试并缓存该主机状态。
-        if os.name == "nt" and not self._win_sandbox_disabled:
+        # 放在服务器上时由部署脚本配好沙箱并打开这个开关，网页里的恶意代码不容易跑出浏览器。
+        if (os.name == "nt" or os.environ.get("CREATORHUB_CHROMIUM_SANDBOX") == "1") and not self._win_sandbox_disabled:
             kwargs["chromium_sandbox"] = True
         ignore_default_args: List[str] = []
         if fingerprint_plan is not None:
@@ -1577,6 +1578,8 @@ class BrowserManager:
             native_args = list(_PROXY_WEBRTC_ARGS) if webrtc_mode != "allow" else []
             if not proxy:
                 native_args.append("--proxy-bypass-list=channels.weixin.qq.com")
+            if os.environ.get("WORKBENCH_REMOTE") == "1":      # 服务器上的窗口在网页里看，铺满屏幕才好用
+                native_args.append("--start-maximized")
             loc = str(identity.locale or "").strip()
             if loc:
                 native_args.append(f"--lang={loc}")

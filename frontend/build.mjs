@@ -55,7 +55,13 @@ const result = await build({
   bundle: true, minify: true, format: "iife", target: BROWSER_TARGETS,
   define: { "process.env.NODE_ENV": '"production"' }, legalComments: "linked", metafile: true,
 });
-const packages = [...new Set(Object.keys(result.metafile.inputs).map(path => path.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean))].sort();
+// 5b. 服务器上的账号窗口（noVNC），用到时才加载
+const desk = await build({
+  stdin: { contents: 'export { default } from "@novnc/novnc";', resolveDir: "." }, outfile: "app/web/desk.js",
+  bundle: true, minify: true, format: "esm", target: BROWSER_TARGETS, legalComments: "none", metafile: true,
+  banner: { js: "/* noVNC 1.7.0, MPL-2.0, source: https://github.com/novnc/noVNC — bundled unmodified, see workbench-licenses.txt */" },
+});
+const packages = [...new Set([...Object.keys(result.metafile.inputs), ...Object.keys(desk.metafile.inputs)].map(path => path.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean))].sort();
 packages.push("lucide-static");
 const licenses = [];
 for (const name of packages) {

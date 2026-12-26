@@ -5639,3 +5639,13 @@
   .st-out { flex-direction:column; align-items:stretch; }
   .st-out video { width:100%; }
 }
+/* 放在服务器上用 */
+html:not([data-remote]) .remote-only, html[data-remote] .local-only { display:none !important; }
+.desk { position:fixed; inset:0; z-index:390; display:grid; grid-template:auto minmax(0,1fr) / minmax(0,1fr); background:var(--bg); }
+.desk-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:8px 14px; background:var(--surface); border-bottom:1px solid color-mix(in srgb,var(--line) 46%,transparent); }
+#desk-say { flex:1 1 200px; font-size:12.5px; color:var(--mut); }
+#desk-type { display:flex; gap:6px; flex:0 1 380px; min-width:0; margin:0; }
+@media (max-width:640px) { .remote-only .remote-label { display:none; } }
+#desk-type input { flex:1; min-width:0; }
+#desk-screen { overflow:hidden; background:#1b1d23; }
+.desk-open { overflow:hidden; }

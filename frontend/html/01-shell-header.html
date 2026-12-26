@@ -125,6 +125,8 @@
         <span class="act-mini-bar" id="activity-trigger-bar" aria-hidden="true"><i></i></span>
       </button>
       <button class="ghost theme-cycle-btn" id="theme-cycle-btn" type="button" aria-label="切换画面主题" title="画面主题：跟随系统（点击切换）"><svg aria-hidden="true"><use href="#i-monitor"/></svg></button>
+      <button class="ghost remote-only" type="button" onclick="Desk.open()" aria-label="账号窗口" title="查看和操作服务器上的账号窗口"><svg aria-hidden="true"><use href="#i-qr"/></svg><span class="remote-label">账号窗口</span></button>
+      <button class="ghost remote-only" type="button" onclick="Desk.leave()" aria-label="退出登录" title="退出登录"><svg aria-hidden="true"><use href="#i-login"/></svg></button>
       <span class="engine" id="engine-status" role="status" aria-live="polite" title="服务已连接 · 后台任务引擎运行中"><span class="dot live"></span><span class="engine-label">服务已连接</span></span>
     </div>
   </div>

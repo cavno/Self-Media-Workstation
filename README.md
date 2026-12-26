@@ -70,9 +70,9 @@ AI 引擎默认用本机的 Agy CLI：先安装并运行 `agy login` 登录。�
 
 转写和配音都在本机完成。第一次转写要下载约 1.25 GB 的模型，第一次配音约 150 MB。“找错字”“挑片段”会把文稿交给所选的 AI 引擎。
 
-**安装和更新**：请用源码启动（Windows 双击 `start.cmd`）。官方安装包和桌面版的自动更新里没有这两页，更新后会被官方版本替换。同步官方的新版本：`git remote add creatorhub https://github.com/3441293738/creatorhub`，再 `git fetch creatorhub && git merge creatorhub/main`。
+**安装和更新**：推荐放到云服务器上，用浏览器打开网址就能用，电脑上不用装东西，步骤见[部署说明](deploy/server/README.md)。也可以在自己电脑上用源码启动（Windows 双击 `start.cmd`）。官方安装包和桌面版的自动更新里没有这两页，更新后会被官方版本替换。同步官方的新版本：`git remote add creatorhub https://github.com/3441293738/creatorhub`，再 `git fetch creatorhub && git merge creatorhub/main`。
 
-**改代码**：新增部分在 `app/smart/`、`app/api/smart_comments.py`、`app/api/studio.py`、`frontend/app/15b-inbox.js`、`frontend/app/15c-studio.js`。测试在 `tests/`，运行 `python -m pytest tests`。
+**改代码**：新增部分在 `app/smart/`、`app/api/smart_comments.py`、`app/api/studio.py`、`frontend/app/15b-inbox.js`、`frontend/app/15c-studio.js`；放在服务器上用的部分在 `app/remote_access.py`、`app/api/desk.py`、`frontend/app/15d-desk.js`、`deploy/server/`。测试在 `tests/`，运行 `python -m pytest tests`。
 
 ## 核心能力
 

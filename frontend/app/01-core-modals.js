@@ -202,6 +202,7 @@ const api = async (path, opts) => {
     };
     const result = window.CreatorHubSubmissions ? await window.CreatorHubSubmissions.run(path, opts, send) : await send(opts);
     globalThis.CreatorHubWorkbench?.requestResult?.({ path, request: workbenchRequest, ok: true, method });
+    if (method === "POST") globalThis.Desk?.after(path, result);
     return result;
   } catch (e) {
     _apiFailures++;

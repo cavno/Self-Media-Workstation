@@ -42,6 +42,7 @@ from . import announcements
 from . import transcripts
 from . import smart_comments
 from . import studio
+from . import desk
 from . import pages
 
 
@@ -153,6 +154,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(transcripts.router)
     app.include_router(smart_comments.router)
     app.include_router(studio.router)
+    app.include_router(desk.router)
     app.include_router(pages.router)
     app.include_router(
         create_agent_router(
