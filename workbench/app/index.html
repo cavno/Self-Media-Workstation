@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>自媒体工作台</title>
+<meta name="claude:search" content="自媒体账号的中文运营工作台：按运营项目管理账号、角色权限、素材和回复规则。粘贴、导入留言，或者用浏览器扩展读入抖音评论页上的评论，由 AI 先归类再拟写回复，归纳不了的标为待定，由人工回复。真人审核后填进回复框，由人点发送。左侧是按归类筛选的留言收件箱，右侧是原文、草稿和依据，另有人工待办、视频字幕校对、知识库、复盘、AI 测试和设置。视频页可以导入语音转写的文稿，对着本机录像逐句校对字幕，确认后导出字幕文件。类似社媒客服工单和回复审核后台。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top"></header>
+<div id="notice" role="status" aria-live="polite"></div>
+<div id="stage">
+<section id="player" aria-label="录像" hidden>
+<video id="vid" controls playsinline preload="metadata"></video>
+<label class="pick">打开本机录像，只在这台电脑上播放，不会上传<input type="file" id="vfile" accept="video/*,audio/*,.mkv,.mov"></label>
+<p id="vnote" class="small" role="status"></p>
+</section>
+<main id="main"><p class="empty">正在读取数据…</p></main>
+</div>
+<div id="modal"></div>
+<script src="core.js"></script>
+<script src="captions.js"></script>
+<script src="ai.js"></script>
+<script src="demo.js"></script>
+<script src="store.js"></script>
+<script src="engine.js"></script>
+<script src="video.js"></script>
+<script src="quick.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
