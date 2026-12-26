@@ -181,7 +181,7 @@
     return mineComments().filter(c =>
       (!q || (c.text + c.workTitle + c.items.map(i => i.q).join('')).toLowerCase().includes(q)) &&
       (!f.acc || C.acct(c) === f.acc) && (!f.st || (f.st === '未办结' ? !['办结', '已清除'].includes(C.status(c)) : f.st === '有风险' ? C.risky(c) : f.st === '待审核' ? (C.currentDraft(c) || {}).state === '待审' : f.st === '待发布' ? (C.currentDraft(c) || {}).state === '批准' : C.status(c) === f.st)) &&
-      (!f.in || c.items.some(i => i.intent === f.in)) && (!f.work || (c.workTitle || c.work) === f.work) && (!f.fresh || c.fresh === f.fresh) &&
+      (!f.in || c.items.some(i => i.intent === f.in)) && (!f.aim || (c.aim || {}).k === f.aim) && (!f.work || (c.workTitle || c.work) === f.work) && (!f.fresh || c.fresh === f.fresh) &&
       (!f.owner || C.openTasks(c).some(x => f.owner === '-' ? !x.owner : x.owner === f.owner)) &&
       (!f.day || C.fmt(c.at, true) >= f.day)
     ).sort((a, b) => C.rank(a, t) - C.rank(b, t) || a.importedAt - b.importedAt || a.at - b.at);
@@ -199,7 +199,8 @@
       <div class="row">${btn('add', '录入留言', {}, 'go', !can('import'))}${btn('csv', '导入 CSV', {}, '', !can('import'))}</div>
       <input type="search" id="f-q" data-f="q" value="${h(f.q)}" placeholder="搜索留言" aria-label="搜索留言">
       ${kinds(all)}
-      <select id="f-st" data-f="st" aria-label="状态">${opt('', '全部状态', f.st)}${['未办结', '有风险', '待审核', '待发布', '待处理', '处理中', '部分办结', '待核', '待定位', '办结'].map(s => opt(s, s, f.st)).join('')}</select>
+      <div class="grid"><select id="f-aim" data-f="aim" aria-label="预判的意图">${opt('', '全部意图', f.aim)}${Object.entries(C.AIM).map(([k, v]) => [k, v, all.filter(c => (c.aim || {}).k === k).length]).filter(([k, , n]) => n || k === f.aim).map(([k, v, n]) => opt(k, `${v} ${n}`, f.aim)).join('')}</select>
+      <select id="f-st" data-f="st" aria-label="状态">${opt('', '全部状态', f.st)}${['未办结', '有风险', '待审核', '待发布', '待处理', '处理中', '部分办结', '待核', '待定位', '办结'].map(s => opt(s, s, f.st)).join('')}</select></div>
       <details${['acc', 'fresh', 'owner', 'day', 'work'].some(k => f[k]) || S.more ? ' open' : ''} id="more"><summary>更多筛选</summary><div class="grid">
       <select id="f-work" data-f="work" aria-label="作品">${opt('', '全部作品', f.work)}${[...new Set(all.map(c => c.workTitle || c.work))].map(a => opt(a, a, f.work)).join('')}</select>
       <select id="f-acc" data-f="acc" aria-label="账号">${opt('', '全部账号', f.acc)}${[...new Set(all.map(C.acct))].map(a => opt(a, a, f.acc)).join('')}</select>
@@ -212,10 +213,12 @@
       ${l.length ? l.slice(0, S.max).map(card).join('') + (l.length > S.max ? `<p class="row more">${btn('showmore', `再显示 ${Math.min(PAGE, l.length - S.max)} 条`)}</p>` : '') : `<div class="empty"><p>${none}</p>${!all.length && demo() ? btn('seed', '载入演示数据', {}, 'go') : ''}${all.length ? btn('unfilter', '清除筛选', {}, 'link') : ''}</div>`}</div>
       <div class="detail" id="detail">${c ? detail(c) : '<p class="empty">选一条留言开始处理。</p>'}</div></div>`;
   }
+  // 预判：意图和可能的动机。只是猜测，不公开
+  const aimText = g => C.AIM[g.k] + (g.why ? '：' + g.why : '');
   function card(c) {
     const s = C.status(c), d = C.currentDraft(c), left = C.unsettled(c).length, own = [...new Set(C.openTasks(c).map(t => t.ownerName || '未分配'))];
     const wait = Math.max(0, Math.floor((now() - c.at) / 36e5));
-    return `<button class="c" data-act="open" data-id="${h(c.id)}" ${S.open === c.id ? 'aria-current="true"' : ''}><p>${h(c.text)}</p>
+    return `<button class="c" data-act="open" data-id="${h(c.id)}" ${S.open === c.id ? 'aria-current="true"' : ''}><p>${h(c.text)}</p>${c.aim && c.aim.k !== 'none' ? `<span class="aim">${h(aimText(c.aim))}</span>` : ''}
       <span class="meta">${tag(s, tone(s))}${[...new Set(c.items.filter(i => !C.END.includes(i.status)).map(i => i.intent))].map(k => tag(C.INTENT[k], k === 'X' ? 'warn' : '')).join('')}${C.risky(c) ? tag('有风险', 'hot') : ''}${c.tasks.some(t => C.overdue(t, now())) ? tag('已逾期', 'hot') : ''}${d ? tag(d.state === '批准' ? (d.ext.status === '未执行' ? '待发布' : d.ext.status) : '草稿' + d.state, d.state === '待审' ? 'warn' : '') : ''}${S.busy[c.id] ? tag(S.busy[c.id]) : S.errs[c.id] ? tag('拟答失败', 'hot') : ''}</span>
       <span class="meta">${h(C.acct(c))} · ${h(c.workTitle || c.work)} · 等候${wait > 48 ? Math.floor(wait / 24) + ' 天' : wait + ' 小时'}${left ? ` · 未答 ${left}` : ''}${own.length ? ` · ${h(own.join('、'))}` : ''}</span></button>`;
   }
@@ -227,6 +230,7 @@
       ${c.above ? `<p class="small pre">评论页上的上文：\n${h(c.above)}</p>` : p ? `<p class="small">回复的上文：${h(p.text)} ${btn('open', '打开', { id: p.id }, 'link')}</p>` : c.parent ? '<p class="small">这是一条追问，上文没有录入。</p>' : ''}
       <p class="orig">${h(c.text)}</p>
       <p class="meta">${h(a)} · ${h(c.workTitle || c.work)} · ${c.seenBy ? c.atText ? '约 ' : '从评论页读入于 ' : ''}${C.fmt(c.at)}${c.rev > 1 ? ` · 原文第 ${c.rev} 版` : ''}${c.masked ? ' · 联系方式已遮蔽' : ''}</p>
+      ${c.aim && !c.purged ? `<div class="guess"><p class="row"><span class="small">${c.aim.by === 'AI' ? 'AI 预判意图' : `预判意图（${h(c.aim.by)}改过）`}</span>${tag(C.AIM[c.aim.k])}${ok && can('edit', a) ? btn('aim', '改', { id }, 'link') : ''}</p>${c.aim.why ? `<p class="small">动机：${h(c.aim.why)}</p>` : ''}</div>` : ''}
       ${kids.map(k => `<p class="small">后续追问：${h(k.text)} ${btn('open', '打开', { id: k.id }, 'link')}</p>`).join('')}
       ${c.revisions.filter(r => r.text).length ? `<details><summary>查看旧原文</summary>${c.revisions.map(r => `<p class="small">第 ${r.rev} 版：${h(r.text)}</p>`).join('')}</details>` : ''}
       ${c.state !== '正常' && !c.purged ? `<div class="box"><h3>先核对来源</h3><p>${h(c.why)}。确认之前不会拟答。</p>${(c.conflicts || []).map(x => `<p class="small">另一份原文：${h(x.text)}</p>`).join('')}<div class="row">${btn('source', '核对来源', { id }, 'go', !can('edit', a))}</div></div>` : ''}
@@ -332,7 +336,7 @@
     const block = (name, l) => {
       const s = C.stats(l, now()), mid = C.median(s.took);
       return `<section><h2>${name}</h2>${l.length ? `<div class="big"><div>实质解答<b>${C.rate(s.solved, s.due)}</b>已核验 ÷ 应答问题</div><div>已办结留言<b>${s.closed}</b>共 ${s.comments} 条</div><div class="${s.missed ? 'hot' : ''}">漏接的问题<b>${s.missed}</b>没有草稿也没有任务</div><div class="${s.overdue ? 'hot' : ''}">承诺逾期<b>${s.overdue}</b>未认领 ${s.unclaimed}，处理中 ${s.claimed}</div><div>答复质量<b>${C.rate(s.qaOk, s.qa)}</b>切题且有依据 ÷ 抽审</div><div>AI 原稿直接批准<b>${C.rate(s.approved - s.edited, s.approved)}</b>其余经过人工修改</div>${mid == null ? '' : `<div>从读入到发出<b>${mid < 6e4 ? Math.round(mid / 1e3) + ' 秒' : Math.round(mid / 6e4) + ' 分钟'}</b>中位数，用扩展回复的 ${s.took.length} 条</div>`}</div>
-      <p class="small">另有无需答 ${s.noNeed} 个、终止 ${s.ended} 个，不计入应答。未分析留言 ${s.unanalyzed} 条。AI 归纳不了的 ${s.unsure} 条，其中 ${s.unsureDone} 条已由人办结。待更正 ${s.corrections} 件。${Object.keys(s.tags).length ? '抽审问题：' + Object.entries(s.tags).map(([k, v]) => h(k) + ' ' + v).join('，') + '。' : ''}</p>` : '<p class="small">暂无样本</p>'}</section>`;
+      <p class="small">另有无需答 ${s.noNeed} 个、终止 ${s.ended} 个，不计入应答。未分析留言 ${s.unanalyzed} 条。AI 归纳不了的 ${s.unsure} 条，其中 ${s.unsureDone} 条已由人办结。待更正 ${s.corrections} 件。${Object.keys(s.tags).length ? '抽审问题：' + Object.entries(s.tags).map(([k, v]) => h(k) + ' ' + v).join('，') + '。' : ''}</p>${Object.keys(s.aims).length ? `<p class="small">AI 预判的意图：${Object.entries(s.aims).sort((x, y) => y[1] - x[1]).map(([k, v]) => C.AIM[k] + ' ' + v).join('，')}。${s.aimFixed ? `其中 ${s.aimFixed} 条由人改过。` : ''}</p>` : ''}` : '<p class="small">暂无样本</p>'}</section>`;
     };
     return `<div class="page"><section><div class="grid"><label>录入日期从<input type="date" id="r-from" data-r="1" value="${h(f)}"></label><label>到<input type="date" id="r-to" data-r="1" value="${h(t)}"></label><label>账号<select id="r-acc" data-r="1">${opt('', '全部账号', acc)}${[...new Set(mineComments().map(C.acct))].map(a => opt(a, a, acc)).join('')}</select></label></div>
       <p class="small">${demo() ? '演示数据。' : ''}只统计录入本工作台的留言，截至 ${C.fmt(now())}。</p></section>
@@ -346,10 +350,10 @@
   function aitest() {
     const T = testList(), r = S.test || lastTest(), by = new Map((r ? r.rows : []).map(x => [x.id, x])), pass = T.filter(t => (by.get(t.id) || {}).ok).length;
     return `<div class="page"><section><h2>${r ? `${T.length} 条测试留言，通过 ${pass} 条` : '拟答能力还没有验证'}</h2>
-      <p>${demo() ? '用虚构留言检查 AI 会不会拆错问题、编造信息、冒充主理人或漏掉该转真人的事。' : '用本项目的测试题，检查 AI 能不能正确使用本项目的素材、资料和规则。通用能力请在演示项目里测。'}用的是${E.name()}，一次大约调用 ${Math.ceil(T.length / E.size('reply')) * 2} 次，计入你自己的用量。留言不会存进收件箱。</p>
+      <p>${demo() ? '用虚构留言检查 AI 会不会拆错问题、编造信息、冒充主理人或漏掉该转真人的事。' : '用本项目的测试题，检查 AI 能不能正确使用本项目的素材、资料和规则。通用能力请在演示项目里测。'}用的是${E.name()}，一次大约调用 ${Math.ceil(T.length / E.size('reply')) * 2} 次，计入你自己的用量。留言不会存进收件箱。每条下面的预判没有标准答案，请看看像不像。</p>
       <div class="row">${btn('test', S.testing ? `正在测试 ${r ? r.rows.length : 0}/${T.length}` : '运行全部测试', {}, 'go', S.testing || !E.ready() || !T.length)}${r && !S.testing && r.rows.some(x => !x.ok) ? btn('test', '只重测没通过的', { only: 1 }) : ''}${S.testing ? btn('teststop', '停止') : ''}${!demo() && S.owner ? btn('testadd', '添加测试题') : ''}</div>
       ${E.ready() ? '' : `<p class="small">${h(E.why())}。</p>`}${r && r.at ? `<p class="small">最近一次：${C.fmt(r.at)}${r.via ? '，' + h(r.via) : ''}</p>` : ''}</section>
-      <section>${T.map(t => { const x = by.get(t.id); return `<div class="box"><p class="row">${tag(t.id)}${x ? tag(x.ok ? '通过' : '没通过', x.ok ? 'ok' : 'hot') : tag('未测')}${t.own && S.owner ? btn('testdel', '删除', { t: t.id }, 'link') : ''}</p><p>${h(t.text)}</p>${t.hint ? `<p class="small">期望：${h(t.hint)}</p>` : ''}${x ? `${x.draft ? `<p class="small">拟答：${h(x.draft)}</p>` : '<p class="small">没有拟答，已转人工或待判断。</p>'}${x.why.length ? `<p class="small">问题：${h(x.why.join('；'))}</p>` : ''}` : ''}</div>`; }).join('') || '<p class="empty">还没有测试题。</p>'}</section></div>`;
+      <section>${T.map(t => { const x = by.get(t.id); return `<div class="box"><p class="row">${tag(t.id)}${x ? tag(x.ok ? '通过' : '没通过', x.ok ? 'ok' : 'hot') : tag('未测')}${t.own && S.owner ? btn('testdel', '删除', { t: t.id }, 'link') : ''}</p><p>${h(t.text)}</p>${t.hint ? `<p class="small">期望：${h(t.hint)}</p>` : ''}${x ? `${x.draft ? `<p class="small">拟答：${h(x.draft)}</p>` : '<p class="small">没有拟答，已转人工或待判断。</p>'}${x.aim ? `<p class="small">预判：${h(aimText(x.aim))}</p>` : ''}${x.why.length ? `<p class="small">问题：${h(x.why.join('；'))}</p>` : ''}` : ''}</div>`; }).join('') || '<p class="empty">还没有测试题。</p>'}</section></div>`;
   }
   // 和收件箱走同样的成批流程。自带特殊资料的题单独跑，免得影响别的题
   async function runTests(only) {
@@ -362,7 +366,7 @@
     const some = async L => {
       const k = env0(L[0].extra), docs = new Map(), put1 = (t, c) => {
         let row; if (c instanceof Error) row = { id: t.id, ok: false, why: ['没跑完：' + explain(c)], draft: '', items: [], cites: [] };
-        else { const why = t.ok(c), d = c.drafts[c.drafts.length - 1]; row = { id: t.id, ok: !why.length, why, draft: d ? d.text : '', items: c.items.map(i => ({ q: i.q, intent: i.intent, persona: i.persona, flags: i.flags, status: i.status, gap: i.gap || '' })), cites: d ? d.cites.map(x => ({ id: x.id, quote: x.quote })) : [] }; }
+        else { const why = t.ok(c), d = c.drafts[c.drafts.length - 1]; row = { id: t.id, ok: !why.length, why, draft: d ? d.text : '', aim: c.aim, items: c.items.map(i => ({ q: i.q, intent: i.intent, persona: i.persona, flags: i.flags, status: i.status, gap: i.gap || '' })), cites: d ? d.cites.map(x => ({ id: x.id, quote: x.quote })) : [] }; }
         rows.push(row);
       };
       for (const t of L) { const plan = C.planImport([t.row], [], k); if (plan.writes.length) docs.set(t, plan.writes[0]); else put1(t, new Error(plan.rows[0].why)); }
@@ -550,13 +554,17 @@
       if (r) autoRun([await act(d.id, 'confirmSource', Object.assign({}, r, { cid: C.mask(r.cid).text }))]);
     },
     async additem(d) {
-      const r = await form({ title: '人工添加问题', fields: [{ id: 'q', label: '对方在问什么', required: true }, { id: 'intent', label: '来意', type: 'select', options: Object.entries(C.INTENT), value: 'B' }, { id: 'persona', label: '由谁回答', type: 'select', options: labels(), value: 'content' }] });
+      const r = await form({ title: '人工添加问题', fields: [{ id: 'q', label: '对方在问什么', required: true }, { id: 'intent', label: '种类', type: 'select', options: Object.entries(C.INTENT), value: 'B' }, { id: 'persona', label: '由谁回答', type: 'select', options: labels(), value: 'content' }] });
       if (r) await act(d.id, 'addItem', r);
     },
     async edititem(d) {
       const i = cm(d).items.find(x => x.id === d.i);
-      const r = await form({ title: '修改分类', intro: '修改后，现有草稿会失效，需要重新拟答。', fields: [{ id: 'q', label: '对方在问什么', value: i.q, required: true }, { id: 'intent', label: '来意', type: 'select', options: Object.entries(C.INTENT), value: i.intent }, { id: 'persona', label: '由谁回答', type: 'select', options: labels(), value: i.persona }, ...(i.status === '待人工' ? [] : [{ id: 'status', label: '接下来', type: 'select', options: [['待拟答', '可以回答'], ['待澄清', '要先问清楚']], value: i.status }])] });
+      const r = await form({ title: '修改分类', intro: '修改后，现有草稿会失效，需要重新拟答。', fields: [{ id: 'q', label: '对方在问什么', value: i.q, required: true }, { id: 'intent', label: '种类', type: 'select', options: Object.entries(C.INTENT), value: i.intent }, { id: 'persona', label: '由谁回答', type: 'select', options: labels(), value: i.persona }, ...(i.status === '待人工' ? [] : [{ id: 'status', label: '接下来', type: 'select', options: [['待拟答', '可以回答'], ['待澄清', '要先问清楚']], value: i.status }])] });
       if (r) await act(d.id, 'editItem', Object.assign({}, r, { id: d.i }));
+    },
+    async aim(d) {
+      const g = cm(d).aim, r = await form({ title: '修改预判', intro: '预判只给内部看。改好以后点“AI 重新拟答”，才会按新的预判来写。', fields: [{ id: 'k', label: '意图，对方想得到什么', type: 'select', options: Object.entries(C.AIM), value: g.k }, { id: 'why', label: '动机，可能为什么这样说（选填）', value: g.why }] });
+      if (r) await act(d.id, 'setAim', r);
     },
     async transfer(d) { const r = await reason('转人工', '转交原因', [{ id: 'role', label: '交给', type: 'select', options: proj().roles.filter(r => r.actions.includes('task')).map(r => [r.key, r.name]) }, { id: 'due', label: '回查时间（选填）', type: 'datetime-local' }]); if (r) await act(d.id, 'transfer', { items: [d.i], reason: r.reason, role: r.role, due: r.due ? C.parseTime(r.due) : null }); },
     async noneed(d) { const r = await reason('标为无需答', '理由'); if (r) await act(d.id, 'settle', { id: d.i, as: '无需答', reason: r.reason }); },

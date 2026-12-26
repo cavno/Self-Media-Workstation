@@ -200,6 +200,19 @@ test('成批处理：漏掉的补问一次，读不懂的对半拆开再试，�
   await assert.rejects(AI.sort(async () => { throw Object.assign(new Error('没额度'), { code: 'rate_limited' }); }, rows, k), /没额度/);
   assert.deepEqual(AI.cleanSplit({ items: [] }).items.map(i => [i.intent, i.action, i.flags]), [['X', 'human', ['unsure']]]); assert.deepEqual(AI.cleanSplit({ items: [{ q: '某事', intent: '其他', action: 'answer' }] }).items.map(i => [i.intent, i.action]), [['X', 'human']]);
 });
+test('预判意图：和归类分开，没写或写错就当看不出，人可以改，写回复时带上，不在回复里说破', async () => {
+  const k = K(), g = x => AI.cleanSplit({ items: [{ q: '某事', intent: 'B', action: 'answer' }], guess: x }).aim; assert.deepEqual(g({ aim: 'join', why: ' 可能在比较价格 ' }), { k: 'join', why: '可能在比较价格' }); assert.equal(g({ aim: '想讨论' }).k, 'debate');
+  for (const x of [undefined, null, 'join', { aim: 'constructor' }, { aim: 3 }]) assert.deepEqual(g(x), { k: 'none', why: '' }); assert.equal(g({ aim: 'ask', why: '长'.repeat(500) }).why.length, 120);
+  const c = await full('S1 还是 99 元吗？', k); assert.equal(c.aim.k, 'join'); assert.equal(c.aim.by, 'AI'); assert.equal(c.items[0].intent, 'D'); assert.equal(C.openTasks(c).length, 0, '预判不该引起转交');
+  let sent = ''; const grab = async p => { sent = p; return ask(p); }, of = () => JSON.parse(sent.slice(sent.lastIndexOf('数据：\n') + 4)).comments[0].guess; await AI.write(grab, c, k); assert.deepEqual(of(), { aim: '想参加或购买', why: c.aim.why });
+  const e = C.apply('setAim', c, { k: 'ask', why: '只是打听，电话 13800000000' }, k); await AI.write(grab, e, k); assert.equal(of().aim, '想弄明白'); assert.ok(!/13800000000/.test(JSON.stringify(e))); assert.equal(e.aim.by, '全部角色'); assert.equal(C.currentDraft(e).n, 1, '已有的草稿不动');
+  const s = C.stats([c, e, C.apply('setAim', e, { k: 'join' }, k)], k.now); assert.deepEqual(s.aims, { join: 2, ask: 1 }); assert.equal(s.aimFixed, 1);
+  no(() => C.apply('setAim', c, { k: 'toString' }, k), /选择意图/); no(() => C.apply('setAim', c, { k: 'ask' }, K({ user: U['d-h1'] })), /没有权限/);
+  const p = C.apply('purge', e, {}, k); assert.deepEqual([p.aim.k, p.aim.why], ['ask', '']); delete c.aim; await AI.write(grab, c, k); assert.deepEqual(of(), { aim: '看不出', why: '' }, '以前没有预判的留言照样能写');
+  const chk = t => C.check({ text: '【AI小助手】' + t, cites: [], persona: 'service' }, c, C.checkEnv({ cites: [] }, c, k)).some(x => /说破/.test(x.msg) && !x.block);
+  for (const t of ['看得出你想报名。', '看出来你是在比价格。', '你可能是来抬杠的。', '猜你是想买。']) assert.ok(chk(t), t); for (const t of ['你是想问 S1 吗？', '你可能是想问 S1 吧？', '谢谢你听得这么仔细。', '看得出你听得很仔细。']) assert.ok(!chk(t), t);
+  const w = AI.writePrompt(C.project(Demo.PROJECT)), o = AI.sortPrompt(C.project(Demo.PROJECT)); for (const [a, b] of Object.entries(C.AIM)) { assert.ok(o.includes(a + ' ' + b), a); assert.ok(w.includes(b + '：'), b); }
+});
 test('待定的由真人接下来写：署名是工作人员，数字只提醒不拦，发出后算已解答；也可以决定不回', async () => {
   const k = K(), c = await full('那个绝绝子'), own = (text, o) => C.apply('saveDraft', C.apply('take', c, { as: '待拟答', result: '真人写回复：' + text }, k), Object.assign({ text: '【工作人员】' + text, persona: 'staff', cover: c.items.map(i => i.id), cites: [] }, o), k);
   const w = own('你说的是第 7 分钟那个例子吧？'); assert.equal(C.openTasks(w).length, 0); assert.equal(w.tasks[0].doneBy, '全部角色'); assert.deepEqual(C.blockers(last(w).checks), []); assert.ok(last(w).checks.some(x => /再核对/.test(x.msg)));

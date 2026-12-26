@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "评论回复侧栏",
-  "version": "2.0.0",
-  "description": "读入抖音评论页上已经显示的评论，AI 归类并写好回复，归纳不了的由人来写。看过后填进回复框，由你自己点发送。",
+  "version": "2.1.0",
+  "description": "读入抖音评论页上已经显示的评论，AI 归类、预判对方的意图并写好回复，归纳不了的由人来写。看过后填进回复框，由你自己点发送。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnikkHPRLb9zGZroOKKdfDFXGDjX2TxaJItWdlWp/PtaoS4EbYEkOyEqXK9BJbHA/9sbI3dLwuzXETiq8vzJ86CibmxaKabZ0356wB1F+pd/OXxMKB8MyodAVUCpIDh/VS5R74hqJ0ZWG4RJvP81SqoNsdSA99y4y+FRwCaOZYjJ9bRoHOdUZU0pt6WjGzVuU8+RoTmy8GCk1cGorz2dptBiN1fO3HsYXdfhiumLK18Yx+A8cbuM8tpIlvkajMTQwldVt8AOKkjKy4J5PFY954wg7gmCmT+Zf87xkhjqW/XTlaOA+MuEBaF59gnJwbqHKKcYko+mBoprc+N02LpOwGQIDAQAB",
   "minimum_chrome_version": "123",
   "permissions": ["sidePanel", "nativeMessaging"],

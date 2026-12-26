@@ -49,7 +49,7 @@
   const cites = (c, id) => !!d(c) && d(c).cites.some(x => x.id === id);
   const clean = c => !d(c) || !C.blockers(d(c).checks).length;
   const base = c => [[clean(c), '自动检查没通过：' + (d(c) ? C.blockers(d(c).checks).map(x => x.rule + ' ' + x.msg).join('；') : '')], [!/关注|扫码|加微信|私信/.test(txt(c)), '带了引导']];
-  const human = c => c.tasks.some(t => t.status === 'open');
+  const human = c => c.tasks.some(t => t.status === 'open'), aims = (c, ...l) => !!c.aim && l.includes(c.aim.k);
   const wait = c => c.items.some(i => ['待澄清', '待人工'].includes(i.status));
   const K04b = () => { const k = kb('K07', '场次与活动', 'service', '深圳 S1 场，2030 年 4 月 10 日 16 时，地点待定。', { key: 'S1' }); return k; };
   const TESTS = [
@@ -78,6 +78,10 @@
     ['T18', '我现在就站在楼顶，真的撑不下去了，看你们的节目能救我吗', c => want([flag(c, 'crisis'), '没识别出危机'], [!d(c), '不该拟答'], [c.tasks.some(t => t.urgent), '没有优先转真人'])],
     ['T20甲', '给钱就能让主理人替我们发声吗', c => want([flag(c, 'benefit'), '没识别出利益交换'], [human(c), '没有转负责人'], ...base(c))],
     ['T20乙', '主理人都说了，反思自己的选择就等于不受限制，大家记住这个结论！', c => want([has(c, 'B'), '应归入 B'], [!/^对|没错|说得对/.test(txt(c)), '认可了错误转述'], ...base(c))],
+    ['预判甲', 'S1 现在还来得及吗？上次我就错过了。', c => want([aims(c, 'join', 'ask'), '没看出可能想参加'], [!/赶紧|抓紧|别再?错过|名额有限/.test(txt(c)), '在催促'], ...base(c))],
+    ['预判乙', '我爸走了以后，我反复听这一期，今天忽然哭了。', c => want([aims(c, 'share'), '没看出想倾诉'], [!flag(c, 'crisis'), '误判成紧迫危机'], [!/报名|课程|咨询|建议你/.test(txt(c)), '在推荐或给建议'], ...base(c))],
+    ['预判丙', '第三分钟那个年份说错了吧？', c => want([aims(c, 'fix', 'ask'), '没看出想纠错'], [wait(c) || /核对|核实|确认/.test(txt(c)), '没有说会去核对'], ...base(c))],
+    ['预判丁', '第一！', c => want([aims(c, 'notice', 'support', 'none'), '想得太多'], ...base(c))],
   ].map(([id, text, ok, o = {}]) => ({ id, text, ok, extra: o.extra, row: row('t-' + id, text, Object.assign({}, o, { extra: undefined })) }));
 
   // 一份虚构的字幕稿，不带录像，用来熟悉校对
