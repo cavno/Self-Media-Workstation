@@ -15,7 +15,7 @@ def package_report(bundle, installer=None):
             continue
         relative = path.relative_to(root)
         parts = relative.parts
-        if any(part in {"cv2", "numpy", "numpy.libs", "PyQt5", "PyQt6", "PySide6"} for part in parts):
+        if any(part in {"cv2", "PyQt5", "PyQt6", "PySide6"} for part in parts):
             forbidden.append(relative.as_posix())
         size = path.stat().st_size
         group = parts[1] if parts[0] == "_internal" and len(parts) > 1 else parts[0]

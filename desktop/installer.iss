@@ -19,7 +19,7 @@
 AppId={{93FD4B37-6436-4CE0-8249-BC487CC5A062}
 AppName=CreatorHub
 AppVersion={#AppVersion}
-AppVerName=CreatorHub v{#AppVersion}
+AppVerName=CreatorHub v{#AppVersion}（个人修改版，非官方发布）
 AppPublisher=CreatorHub
 AppPublisherURL=https://github.com/3441293738/creatorhub
 AppSupportURL=https://github.com/3441293738/creatorhub/issues
@@ -104,7 +104,7 @@ ReadySectionRuntime=运行环境状态：
 ReadySectionShortcuts=快捷方式：
 ReadyShortcutStartMenu=开始菜单快捷方式（CreatorHub）
 ReadyShortcutDesktop=桌面快捷方式
-FinishedSummary=CreatorHub v{#AppVersion} 已安装完成。%n%n程序安装目录：%1%n用户数据目录：%2%n%n后续可在启动中心内直接检查并一键更新版本。点击“完成”退出安装向导。
+FinishedSummary=CreatorHub v{#AppVersion} 已安装完成。%n%n程序安装目录：%1%n用户数据目录：%2%n%n有新版时重新运行新的安装包即可，账号和数据会保留。点击“完成”退出安装向导。
 
 [Files]
 Source: "..\build\windows\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy

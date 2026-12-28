@@ -303,6 +303,12 @@ def update_health_check() -> int:
                 creator_sign as xhs_creator_sign,
                 responses as xhs_responses,
             )
+            import jieba
+            import numpy
+            import sherpa_onnx
+            from app.smart import agy as smart_agy, inbox as smart_inbox, speech as smart_speech, studio as smart_studio, sync as smart_sync
+            smart_sync._script()
+            smart_speech._wanted("asr")
             from app.browser.human_interaction import HumanInteractionEngine
             from app.browser import xhs_interaction as browser_xhs_interaction
             from app.services import (

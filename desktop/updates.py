@@ -20,7 +20,8 @@ from desktop.update_network import (UpdateHTTPError, UpdateNetworkError, mask_pr
 from desktop.update_policy import PROXY_MODES, UpdatePolicy
 from desktop.platform_support import platform_tag
 
-REPOSITORY = "3441293738/creatorhub"
+# 官方版本里没有本仓库新增的页面，更新只认本仓库，免得被换回去
+REPOSITORY = "cavno/Self-Media-Workstation"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 LATEST_WEB_URL = f"{RELEASES_URL}/latest"
 ATOM_URL = f"{RELEASES_URL}.atom"
@@ -408,7 +409,7 @@ def fetch_release(current, *, proxy_mode="auto", proxy_url="", trace=None):
 def _friendly_check_error(exc):
     if isinstance(exc, (UpdateHTTPError, urllib.error.HTTPError)):
         if exc.code == 404:
-            return {"status": "empty", "message": "暂未找到公开的正式版本，请稍后再检查。"}
+            return {"status": "empty", "message": "这个修改版不在线更新。有新版时，运行新的安装包即可，账号和数据会保留。"}
         if exc.code in {403, 429}:
             return {"status": "error", "message": "GitHub 暂时限制了请求，请稍后重试，或前往发布页查看。"}
         return {"status": "error", "message": "更新服务暂时不可用，请稍后重试，或前往发布页查看。"}
