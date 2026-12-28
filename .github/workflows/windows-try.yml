@@ -1,0 +1,73 @@
+# 照人在 Windows 上第一次用的样子走一遍：下载 zip、解压、装 Python、运行 start.cmd、打开账号窗口。改到相关文件时自动运行，也可以手动运行
+name: Windows 试用
+on:
+  push:
+    paths: ["start.cmd", "creatorhub.py", "requirements.txt", "app/smart/**", "app/browser/**", "tests/**", ".github/workflows/windows-try.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-try-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12.10", "3.15.0"]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - name: 装 Python（官网的安装包）
+        run: |
+          $v = "${{ matrix.python }}"
+          Invoke-WebRequest "https://www.python.org/ftp/python/$v/python-$v-amd64.exe" -OutFile $env:RUNNER_TEMP/python.exe
+          $p = Start-Process $env:RUNNER_TEMP/python.exe -ArgumentList "/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=0" -Wait -PassThru
+          if ($p.ExitCode) { throw "Python 安装失败 $($p.ExitCode)" }
+          "PY_PYTHON3=$($v -replace '\.\d+$')" >> $env:GITHUB_ENV
+      - name: 下载 zip 并解压，运行 start.cmd
+        run: |
+          git archive --format=zip --prefix=Self-Media-Workstation-main/ -o $env:RUNNER_TEMP/main.zip HEAD
+          $to = "$env:RUNNER_TEMP\下载 解压"
+          Expand-Archive $env:RUNNER_TEMP/main.zip $to
+          $app = "$to\Self-Media-Workstation-main"
+          "APP=$app" >> $env:GITHUB_ENV
+          $begin = Get-Date
+          $p = Start-Process cmd.exe -ArgumentList '/d /c start.cmd --no-open' -WorkingDirectory $app -PassThru -RedirectStandardOutput $env:RUNNER_TEMP/out.txt -RedirectStandardError $env:RUNNER_TEMP/err.txt
+          $ok = $false
+          while (((Get-Date) - $begin).TotalMinutes -lt 15 -and -not $p.HasExited) {
+            try { if ((Invoke-WebRequest http://127.0.0.1:8000/health -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {}
+            Start-Sleep 2
+          }
+          Get-Content $env:RUNNER_TEMP/out.txt, $env:RUNNER_TEMP/err.txt -Encoding utf8 -Tail 60
+          if (-not $ok) {
+            $tail = ((Get-Content $env:RUNNER_TEMP/out.txt, $env:RUNNER_TEMP/err.txt -Encoding utf8 -Tail 25) -join '%0A')
+            "::error::start.cmd 没有启动起来%0A$tail"; exit 1
+          }
+          "::notice::start.cmd 启动成功，用了 $([int]((Get-Date) - $begin).TotalSeconds) 秒，$(& "$app\.venv\Scripts\python.exe" --version)"
+          # 留着服务给下一步用
+          & "$app\.venv\Scripts\python.exe" -m pip install -q pytest
+          $env:PYTHONUTF8 = "1"
+          cd $app
+          & .venv\Scripts\python.exe tests\windows_try.py *>&1 | Tee-Object $env:RUNNER_TEMP/try.txt
+          $code = $LASTEXITCODE
+          if ($code) {
+            "::error::账号窗口没走通%0A" + ((Get-Content $env:RUNNER_TEMP/try.txt -Tail 25) -join '%0A')
+            "::error::日志%0A" + ((Get-Content "$app\logs\error.log" -Encoding utf8 -Tail 25 -ErrorAction SilentlyContinue) -join '%0A')
+          }
+          taskkill /T /F /PID $p.Id
+          exit $code
+      - name: 全部测试
+        if: ${{ !cancelled() && env.APP != '' }}
+        run: |
+          cd $env:APP
+          $env:PYTHONUTF8 = "1"
+          & .venv\Scripts\python.exe -m pytest -q tests *>&1 | Tee-Object $env:RUNNER_TEMP/tests.txt
+          $code = $LASTEXITCODE
+          $tail = (Get-Content $env:RUNNER_TEMP/tests.txt -Tail 30) -join '%0A'
+          if ($code) { "::error::测试没过%0A$tail" } else { "::notice::" + (Get-Content $env:RUNNER_TEMP/tests.txt -Tail 1) }
+          exit $code
