@@ -22,7 +22,9 @@ from app.models import DouyinAccount  # noqa: E402
 from app.smart import agy, sync  # noqa: E402
 
 FAKE = here / ("agy.cmd" if os.name == "nt" else "agy")
-FAKE.write_text(f'@"{sys.executable}" "{ROOT / "tests" / "fake_agy.py"}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "tests" / "fake_agy.py"}" "$@"\n', encoding="utf-8")
+# 路径经环境变量交给 cmd：cmd 按系统代码页读 .cmd 文件，直接写进去的中文路径会变成乱码
+os.environ.update(FAKE_PYTHON=sys.executable, FAKE_SCRIPT=str(ROOT / "tests" / "fake_agy.py"))
+FAKE.write_text('@"%FAKE_PYTHON%" "%FAKE_SCRIPT%" %*\n' if os.name == "nt" else '#!/bin/sh\nexec "$FAKE_PYTHON" "$FAKE_SCRIPT" "$@"\n', encoding="utf-8")
 FAKE.chmod(0o755)
 agy._find = lambda: str(FAKE)
 state = {"page": "nested", "tab": None}
