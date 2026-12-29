@@ -44,7 +44,7 @@ SCENES = (
     Scene("monitor-comments.png", "comments", "#comment-table input[data-id]", subtab="评论记录"),
     Scene("publish-workflow.png", "publish", "#pub-title", subtab="单号精细发布", action="publish"),
     Scene("share-download.png", "share-download", "#sd-history-body input[data-id]", action="download"),
-    Scene("autocomment-rules.png", "autocomment", "#ac-rule-table tr"),
+    Scene("autocomment-rules.png", "autocomment", "#ac-rule-table tr", subtab="评论规则"),
     Scene("account-hub-dm.png", "hub", "#hub-acc", theme="dark", subtab="单账号精细管理", action="dm"),
 )
 

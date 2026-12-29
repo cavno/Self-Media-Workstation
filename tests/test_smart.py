@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.runtime_tools import find_ffmpeg  # noqa: E402
-from app.smart import studio  # noqa: E402
+from app.smart import overlap, studio  # noqa: E402
 
 
 def line(i, s, e, t, **kw):
@@ -83,6 +83,48 @@ def test_comments(web, account, page):
     assert web.post(base + "/sync").json()["added"] == 0
     left = {c["id"] for c in web.get(base).json()["comments"]}
     assert {unsure["id"], other["id"]} <= left                               # 同一串里别人的评论不能跟着划掉
+
+
+def test_overlap():
+    """规则和“评论回复”对的是不是同一条评论。"""
+    def hit(a, b):
+        return overlap.Index([(*a, "x")]).find(*b) == "x"
+    long = "这一集讲得比上一集清楚多了，"
+    assert hit(("张三", long + "谢谢！", "第八期"), ("张三", long + "谢谢", "别的标题"))      # 标点不同也算；长的不看标题
+    assert not hit(("张三", long, ""), ("李四", long, ""))
+    assert hit(("", long, ""), ("李四", long, ""))                                            # 页面上没认出昵称
+    assert hit(("张三", "支持", "第八期 自由与选择"), ("张三", "支持", "第八期 自由与选择 #哲学"))
+    assert not hit(("张三", "支持", "第八期 自由与选择"), ("张三", "支持", "第九期 美德"))
+    assert not hit(("", "支持", ""), ("张三", "支持", ""))
+    assert hit(("张三", "？？", ""), ("张三", "？？", "")) and not hit(("张三", "", ""), ("张三", "", ""))
+    assert hit(("张三", "长" * 200, ""), ("张三", "长" * 500, ""))
+
+
+def test_not_twice(web):
+    """同一条评论，规则和“评论回复”只回一次。"""
+    i = web.post("/__test/account").json()["id"]
+    web.put(f"/api/smart/profile/{i}", json={"consent": True}).raise_for_status()
+    base, k = f"/api/smart/comments/{i}", "nested："
+    rule = web.post(f"/__test/rule/{i}").json()["id"]
+    done = web.post(f"/__test/task/{i}/{rule}", json={"nick": "王五", "text": k + "那这个空间有多大？", "status": "done"}).json()["id"]
+    wait_ = web.post(f"/__test/task/{i}/{rule}", json={"nick": "张三", "text": k + "人有没有自由？", "status": "pending"}).json()["id"]
+    web.post("/__test/page/nested")
+    web.post(base + "/open").raise_for_status()
+    web.post(base + "/sync?auto=true").raise_for_status()
+    d = wait(web, base, lambda d: not d["working"])
+    assert [(c["text"], c["outcome"]) for c in d["done"]] == [(k + "那这个空间有多大？", "rule")]     # 规则回过的，不再拟答
+    ask = next(c for c in d["comments"] if c["nickname"] == "张三")
+    assert ask["rule"]["status"] == "pending" and sum(bool(c["rule"]) for c in d["comments"]) == 1
+
+    def found():
+        r = web.post(f"/__test/run/{rule}", json=[["张三", k + "人有没有自由？"], ["李四", k + "没有吧"], ["赵六", k + "讲得真好"], ["新来的", "刚看完，来问一句"]]).json()
+        assert r["ok"], r
+        return [x["target_nick"] for x in r["items"]], r["skipped"]["person"]
+    assert found() == (["张三", "新来的"], 2)                              # 另外两条是待定，要人回
+    web.post(f"/api/smart/comment/{ask['id']}/finish", json={"outcome": "sent"}).raise_for_status()
+    assert found() == (["新来的"], 3)
+    assert web.post(f"/__test/send-task/{wait_}").json() == {"status": "canceled", "ok": False}      # 排着队的也不再发
+    assert done != wait_
 
 
 def test_engine(web):

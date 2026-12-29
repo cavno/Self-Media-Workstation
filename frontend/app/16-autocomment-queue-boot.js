@@ -363,6 +363,7 @@ async function addCommentRule() {
       $("ac-msg").textContent = "规则已创建（默认关闭），点「试跑预览」核对命中与文案后再启用 ✓";
       toast("规则已创建", "ok"); refreshCommentRules();
       globalThis.CreatorHubWorkbench?.completed?.("autocomment");
+      globalThis.CreatorHubWorkbench?.showSection?.("autocomment", "rules");
     } catch (e) { $("ac-msg").textContent = "失败: " + e.message; toast("创建失败:" + e.message, "err"); }
   });
 }
@@ -2112,8 +2113,9 @@ function setTaskQueuePageSize(value) {
 async function openTaskQueueSource(tab, id, platform) {
   if (!PAGE_META[tab]) return;
   if (tab === "publish") return openPublishRecords(id, platform);
-  if (SINGLE_PF_ONLY_TABS.includes(tab) && platform && (GLOBAL_MODE || PLATFORM !== platform)) switchPlatform(platform);
+  if ((SINGLE_PF_ONLY_TABS.includes(tab) || tab === "autocomment") && platform && (GLOBAL_MODE || PLATFORM !== platform)) switchPlatform(platform);
   switchTab(tab, true);
+  if (tab === "autocomment") globalThis.CreatorHubWorkbench?.showSection?.(tab, "tasks");
   if (tab === "collections" && id) {
     await refreshCollections();
     if (CURRENT_TAB === tab && PLATFORM === platform && COLLECTION_JOBS.some(j => j.id === id)) {
@@ -2152,7 +2154,7 @@ async function loop() {
     monitors: [refreshMonitors, refreshContents],
     comments: [refreshWatches, refreshComments],
     danmaku: [refreshDanmakuWatches, refreshDanmaku],
-    autocomment: [refreshCommentRules, refreshCommentTasks],
+    autocomment: GLOBAL_MODE ? [] : [refreshCommentRules, refreshCommentTasks],
     publish: [refreshPublish],
     collections: [refreshCollections],
     "risk-control": [refreshRiskCenter],

@@ -20,7 +20,7 @@ class InboxComment(SQLModel, table=True):
     time_text: str = ""               # 页面上写的时间，例如“3小时前”
     # new 待归类 | review 待看 | manual 待定 | skip 不用回 | filled 已填入 | done 已回复或不回
     status: str = Field(default="new", index=True)
-    outcome: str = ""                 # done 的结果：sent 已发出 | elsewhere 在别处回过 | ignored 不回
+    outcome: str = ""                 # done 的结果：sent 已发出 | elsewhere 在别处回过 | rule 自动评论规则回过 | ignored 不回
     items_json: str = "[]"
     keywords_json: str = "[]"
     aim: str = ""

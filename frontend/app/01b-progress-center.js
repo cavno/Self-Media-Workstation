@@ -497,6 +497,11 @@
       toggleDrawer(false);
       return;
     }
+    if (targetTab === "autocomment" && typeof openTaskQueueSource === "function") {
+      openTaskQueueSource(targetTab, null, task.platform || PLATFORM);
+      toggleDrawer(false);
+      return;
+    }
     if (typeof switchTab === "function") switchTab(targetTab, true);
     toggleDrawer(false);
   }
