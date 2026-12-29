@@ -5832,8 +5832,7 @@ html:not([data-remote]) .remote-only, html[data-remote] .local-only { display:no
     <button class="navitem single-pf-only tk-only" data-tab="tiktok-tools" onclick="switchTab('tiktok-tools', true)"><svg><use href="#i-user"/></svg><span class="nav-label">用户互动</span></button>
     <button class="navitem single-pf-only yt-only" data-tab="youtube-tools" onclick="switchTab('youtube-tools', true)"><svg><use href="#i-play"/></svg><span class="nav-label">互动与养号</span></button>
     <button class="navitem pub-only" data-tab="publish" onclick="switchTab('publish', true)"><svg><use href="#i-send"/></svg><span class="nav-label" id="nav-publish-label">内容发布</span><span class="nav-badge" id="tb-pub">0</span></button>
-    <button class="navitem single-pf-only notsh-only tk-hide rn-hide" data-tab="autocomment" onclick="switchTab('autocomment', true)"><svg><use href="#i-automation"/></svg><span class="nav-label">自动评论</span><span class="nav-badge" id="tb-ac">0</span></button>
-    <button class="navitem" data-tab="inbox" onclick="switchTab('inbox', true)"><svg><use href="#i-msg"/></svg><span class="nav-label">评论回复</span></button>
+    <button class="navitem" id="nav-autocomment" data-tab="autocomment" onclick="switchTab('autocomment', true)"><svg><use href="#i-automation"/></svg><span class="nav-label">自动评论</span><span class="nav-badge" id="tb-ac">0</span></button>
     <button class="navitem" data-tab="studio" onclick="switchTab('studio', true)"><svg><use href="#i-film"/></svg><span class="nav-label">视频剪辑与配音</span></button>
     <button class="navitem" data-tab="queue" onclick="switchTab('queue', true)"><svg><use href="#i-list"/></svg><span class="nav-label">任务队列</span><span class="nav-badge" id="tb-queue">0</span></button>
     <button class="navitem" data-tab="share-download" onclick="switchTab('share-download', true)"><svg><use href="#i-download"/></svg><span class="nav-label">链接下载</span></button>
@@ -9376,6 +9375,17 @@ html:not([data-remote]) .remote-only, html[data-remote] .local-only { display:no
   </section>
 
   <section data-panel="autocomment">
+    <!-- 评论回复：本仓库新增，逻辑在 frontend/app/15b-inbox.js -->
+    <div class="ib-section" data-section="inbox">
+      <div class="card" id="ib-top"></div>
+      <div class="card" id="ib-list-card">
+        <div class="ib-tabs" id="ib-tabs" role="group" aria-label="评论分组"></div>
+        <div id="ib-list"></div>
+      </div>
+      <details class="card collection-advanced" id="ib-profile"><summary>回复设定：身份、口吻和可以引用的资料</summary><div class="collection-advanced-body stack" id="ib-profile-body"></div></details>
+      <details class="card collection-advanced" id="ib-engine"><summary>AI 引擎：<span id="ib-engine-label"></span></summary><div class="collection-advanced-body stack" id="ib-engine-body"></div></details>
+    </div>
+
     <!-- 新建自动评论规则 -->
     <div class="card">
       <div class="card-head">
@@ -9856,15 +9866,6 @@ html:not([data-remote]) .remote-only, html[data-remote] .local-only { display:no
   </div>
   </section>
 
-  <section data-panel="inbox" style="display:none">
-    <div class="card" id="ib-top"></div>
-    <div class="card" id="ib-list-card">
-      <div class="ib-tabs" id="ib-tabs" role="group" aria-label="评论分组"></div>
-      <div id="ib-list"></div>
-    </div>
-    <details class="card collection-advanced" id="ib-profile"><summary>回复设定：身份、口吻和可以引用的资料</summary><div class="collection-advanced-body stack" id="ib-profile-body"></div></details>
-    <details class="card collection-advanced" id="ib-engine"><summary>AI 引擎：<span id="ib-engine-label"></span></summary><div class="collection-advanced-body stack" id="ib-engine-body"></div></details>
-  </section>
   <section data-panel="studio" style="display:none">
     <div class="card" id="st-home">
       <div class="card-head"><span class="card-ic"><svg><use href="#i-film"/></svg></span><h2>视频 <span class="sub">原视频不会被改动</span></h2></div>

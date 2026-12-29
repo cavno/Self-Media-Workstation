@@ -198,9 +198,6 @@ const PAGE_META = {
   accounts: {
     title: "账号矩阵", desc: "按跨平台人设组管理多账号，支持异常快筛、批量配代理与连续扫码补登。"
   },
-  inbox: {
-    title: "评论回复", desc: "在账号窗口里打开自己的评论页，AI 归类、预判意图并拟好回复，由人点“发送”。"
-  },
   studio: {
     title: "视频剪辑与配音", desc: "转写成文稿，按文稿剪辑，加字幕，用 AI 声音配音。语音处理都在本机完成。"
   },
@@ -241,7 +238,7 @@ const PAGE_META = {
     title: "任务队列", desc: "统一查看采集、发布、评论、账号动作与下载任务的排队、执行和阻塞状态。"
   },
   autocomment: {
-    title: "自动评论", desc: "配置评论与回复规则，并审核待发布文案。"
+    title: "自动评论", desc: "回复自己作品下的评论，由人点“发送”；也可以建规则自动评论和回复，并审核待发文案。"
   },
   "share-download": {
     title: "链接下载", desc: "从分享文案识别链接，检查媒体信息并下载到本地。"
@@ -256,7 +253,9 @@ const PAGE_META = {
     title: "设置", desc: "管理外观、下载、AI 文案与采集运行配置。"
   },
 };
-const SINGLE_PF_ONLY_TABS = ["monitors", "collections", "comments", "danmaku", "tiktok-tools", "youtube-tools", "autocomment", "link-convert"];
+const SINGLE_PF_ONLY_TABS = ["monitors", "collections", "comments", "danmaku", "tiktok-tools", "youtube-tools", "link-convert"];
+// 自动评论里，“评论回复”各平台的账号一起管；规则和审核按平台分开。这两个平台两样都不支持
+const pfNoAutocomment = pf => !GLOBAL_MODE && ["tiktok", "rednote"].includes(pf);
 function updatePageContext(name = CURRENT_TAB) {
   const meta = PAGE_META[name] || PAGE_META.overview;
   const showGlobalLabel = GLOBAL_MODE && !SINGLE_PF_ONLY_TABS.includes(name);
@@ -267,6 +266,8 @@ function updatePageContext(name = CURRENT_TAB) {
     if (name === "publish") {
       effectiveTitle = "矩阵群发与排期";
       effectiveDesc = "一次上传素材与主文案，按跨平台矩阵组一键错峰群发，并统一追踪全平台发布进度。";
+    } else if (name === "autocomment") {
+      effectiveDesc = "回复自己作品下的评论，由人点“发送”。评论规则和任务审核按平台分开，先在顶部选一个平台。";
     }
   } else {
     if (name === "overview") {
@@ -356,6 +357,7 @@ function switchPlatform(pf) {
   resetAcReviewDefaultForPlatform(PLATFORM);
   populateAcAccount(); onAcMode(); refreshCommentRules(); refreshCommentTasks();
   if (pfHasPublish(PLATFORM)) refreshPublish();
+  if (CURRENT_TAB === "autocomment") Inbox.enter();
   if (CURRENT_TAB === "overview") loop();
 }
 function applyPlatformUI() {
@@ -425,6 +427,7 @@ function applyPlatformUI() {
   } else {
     document.querySelectorAll("#nav-sep-collect").forEach(e => e.classList.remove("hidden"));
   }
+  $("nav-autocomment")?.classList.toggle("hidden", pfNoAutocomment(PLATFORM));
   if ($("nav-publish-label")) $("nav-publish-label").textContent = GLOBAL_MODE ? "矩阵群发" : "内容发布";
   if ($("nav-hub-label")) $("nav-hub-label").textContent = GLOBAL_MODE ? "矩阵数据与私信" : "数据与私信";
   document.querySelectorAll(".meta-scope").forEach(e => {
@@ -573,19 +576,15 @@ function applyPlatformUI() {
     switchTab("overview");
     return;
   }
-  // 视频号不支持自动评论规则:若正停在自动评论面板,切回本账号管理
   if (!GLOBAL_MODE && pfIsChannels(PLATFORM)) {
-    const cur = (document.querySelector('.navitem.active') || {}).dataset;
-    if (cur && cur.tab === "autocomment") switchTab("hub");
     // 视频号本账号只有「我的作品 / 数据」;若停在关注/粉丝/私信子页,切回我的作品
     if (["following", "fans", "dm"].includes(HUB_TAB)) switchHubTab("myworks");
   }
-  if (!GLOBAL_MODE && PLATFORM === "tiktok" && CURRENT_TAB === "autocomment") switchTab("hub");
+  if (pfNoAutocomment(PLATFORM) && CURRENT_TAB === "autocomment") switchTab("hub");
   if (!GLOBAL_MODE && PLATFORM !== "tiktok" && CURRENT_TAB === "tiktok-tools") switchTab("accounts");
   if (!GLOBAL_MODE && PLATFORM !== "youtube" && CURRENT_TAB === "youtube-tools") switchTab("accounts");
   if (!GLOBAL_MODE && !["xhs", "rednote"].includes(PLATFORM) && CURRENT_TAB === "link-convert") switchTab("overview");
   if (!GLOBAL_MODE && PLATFORM === "tiktok" && ["following", "fans", "dm"].includes(HUB_TAB)) switchHubTab("myworks");
-  if (!GLOBAL_MODE && PLATFORM === "rednote" && CURRENT_TAB === "autocomment") switchTab("hub");
   if (!GLOBAL_MODE && PLATFORM === "rednote" && ["following", "fans", "dm"].includes(HUB_TAB)) switchHubTab("myworks");
   if (!GLOBAL_MODE && PLATFORM === "youtube" && ["fans", "dm"].includes(HUB_TAB)) switchHubTab("myworks");
   if (!GLOBAL_MODE && !["douyin", "xhs", "rednote", "kuaishou", "shipinhao", "tiktok", "bilibili", "instagram", "twitter", "facebook", "youtube"].includes(PLATFORM) && CURRENT_TAB === "collections") switchTab("overview");
@@ -1058,6 +1057,8 @@ function applyMonitorForm(resetFeedback = true) {
 
 // ─── 标签页切换 ───
 function switchTab(name, pushHistory = false) {
+  // “评论回复”原来是单独一页，旧的链接和上次停留的页面转到这里
+  if (name === "inbox") { name = "autocomment"; globalThis.CreatorHubWorkbench?.showSection?.(name, "inbox"); }
   if (!PAGE_META[name]) name = "overview";
   if (name === "link-convert" && !["xhs", "rednote"].includes(PLATFORM)) name = "overview";
   // 若从全平台入口主动跳转到某个单平台功能（如去添加作品监控），自动退出全平台模式聚焦当前底层平台
@@ -1124,11 +1125,11 @@ function switchTab(name, pushHistory = false) {
   if (name === "tiktok-tools") populateTikTokAccounts();
   if (name === "youtube-tools") populateYouTubeToolsAccounts();
   if (name === "queue") refreshTaskQueue();
-  if (name === "inbox") Inbox.enter();
+  if (name === "autocomment") Inbox.enter();
   if (name === "studio") Studio.enter();
   if (name === "risk-control") refreshRiskCenter();
   if (name === "notifications") { refreshChannels(); refreshNotificationHistory(true); refreshWebhooks(); }
-  if (changed && !["agent", "hub", "share-download", "link-convert", "collections", "queue", "risk-control", "notifications", "settings", "inbox", "studio"].includes(name)) loop();
+  if (changed && !["agent", "hub", "share-download", "link-convert", "collections", "queue", "risk-control", "notifications", "settings", "studio"].includes(name)) loop();
 }
 
 

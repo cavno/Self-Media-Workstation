@@ -452,6 +452,17 @@
   </section>
 
   <section data-panel="autocomment">
+    <!-- 评论回复：本仓库新增，逻辑在 frontend/app/15b-inbox.js -->
+    <div class="ib-section" data-section="inbox">
+      <div class="card" id="ib-top"></div>
+      <div class="card" id="ib-list-card">
+        <div class="ib-tabs" id="ib-tabs" role="group" aria-label="评论分组"></div>
+        <div id="ib-list"></div>
+      </div>
+      <details class="card collection-advanced" id="ib-profile"><summary>回复设定：身份、口吻和可以引用的资料</summary><div class="collection-advanced-body stack" id="ib-profile-body"></div></details>
+      <details class="card collection-advanced" id="ib-engine"><summary>AI 引擎：<span id="ib-engine-label"></span></summary><div class="collection-advanced-body stack" id="ib-engine-body"></div></details>
+    </div>
+
     <!-- 新建自动评论规则 -->
     <div class="card">
       <div class="card-head">

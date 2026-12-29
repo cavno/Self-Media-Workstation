@@ -17,6 +17,7 @@ from app.platforms.instagram import InstagramClient
 from app.platforms.xhs import comment_xhs_browser
 from app.risk import OperationKind, RiskCategory, classify_platform_error
 from app.services.login_sessions import has_active_open_browser
+from app.smart import overlap
 from app.transport_matrix import douyin_client_environment
 
 
@@ -79,6 +80,13 @@ class CommentTaskRunnerMixin:
             if deferred:
                 return deferred
             account_id = t.account_id
+            # 排队期间人已经在“评论回复”里处理了这条，就不再发
+            if t.rule_id and t.target_comment_id and overlap.person_index(
+                    s, account_id, overlap.BY_PERSON).find(t.target_nick, t.target_text, t.work_desc):
+                t.status = "canceled"
+                t.error = "这条评论已经在“评论回复”里处理过，没有再发"
+                s.add(t); s.commit()
+                return {"ok": False, "error": t.error}
             # 执行前再查一次每日上限(生成到执行之间可能已超额)
             cap = self.cfg.engine.comment_daily_cap_per_account
             if cap > 0 and self._acct_today_count(s, t.account_id) >= cap:

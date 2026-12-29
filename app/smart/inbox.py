@@ -14,7 +14,7 @@ from app import runtime
 from app.db import get_session
 from app.models import DouyinAccount
 from app.settings import get_setting, set_setting
-from app.smart import ai, replies, sync
+from app.smart import ai, overlap, replies, sync
 from app.smart.models import InboxComment
 
 log = logging.getLogger("creatorhub.smart")
@@ -94,6 +94,12 @@ def view(c: InboxComment, p: replies.Profile | None = None) -> dict:
     return d
 
 
+def _rule(index: overlap.Index, c: InboxComment) -> dict | None:
+    """自动评论规则也给这条拟了回复、还没发完的，提醒人一声。"""
+    t = index.find(c.nickname, c.text, c.work_title)
+    return {"status": t.status, "content": t.content} if t else None
+
+
 def _check(c: InboxComment, p: replies.Profile) -> list[dict]:
     return replies.check(c.reply, c.persona, p, comment=c.text, above=c.above, title=c.work_title, cites=json.loads(c.cites_json), items=json.loads(c.items_json))
 
@@ -102,7 +108,8 @@ def state(account_id: int) -> dict:
     p = profile(account_id)
     with get_session() as s:
         rows = s.exec(select(InboxComment).where(InboxComment.account_id == account_id).order_by(InboxComment.id.desc()).limit(500)).all()
-        open_rows = [view(c, p) for c in reversed(rows) if c.status in OPEN]
+        waiting = overlap.rule_index(s, account_id, overlap.WAITING)
+        open_rows = [{**view(c, p), "rule": _rule(waiting, c)} for c in reversed(rows) if c.status in OPEN]
         done = [view(c, p) for c in rows if c.status == "done"][:100]
     task = _working.get(account_id)
     return {"window": sync.is_open(account_id), "title": _titles.get(account_id, ""), "working": bool(task and not task.done()),
@@ -140,6 +147,10 @@ async def pull(account_id: int) -> dict:
                                                     mark=r["mark"], above=(r["above"] or "")[:1000], time_text=(r["time"] or "")[:30])
                 s.add(c)
                 added += 1
+            sent = overlap.rule_index(s, account_id, ("done",))
+            for c in known.values():
+                if c.status in OPEN and c.status != "filled" and (t := sent.find(c.nickname, c.text, c.work_title)):
+                    _done(c, "rule", t.content)
             for x in got["sent"]:
                 c = known.get(x["mark"])
                 if c and c.status == "filled":
@@ -286,6 +297,9 @@ async def approve(cid: int, over: bool = False) -> dict:
         raise InboxError("还没有写回复")
     if stop := [x["msg"] for x in _check(c, profile(c.account_id)) if x["block"]]:
         raise InboxError("改好才能填入：" + "；".join(stop))
+    with get_session() as s:
+        if overlap.rule_index(s, c.account_id, ("doing", "uncertain")).find(c.nickname, c.text, c.work_title):
+            raise InboxError("自动评论规则正在回这条，或者发出后没有确认结果。请先到“任务与审核”里看一下")
     async with _guard.setdefault(c.account_id, asyncio.Lock()):
         r = await sync.fill(c.account_id, a.platform, text=c.text, mark=c.mark, reply=c.reply, over=over)
     if not r.get("ok"):

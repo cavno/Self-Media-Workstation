@@ -18,7 +18,7 @@ import uvicorn  # noqa: E402
 from app import runtime  # noqa: E402
 from app.db import get_session  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import DouyinAccount  # noqa: E402
+from app.models import CommentRule, CommentTask, DouyinAccount  # noqa: E402
 from app.smart import agy, sync  # noqa: E402
 
 FAKE = here / ("agy.cmd" if os.name == "nt" else "agy")
@@ -77,7 +77,43 @@ async def sent():
     return await state["tab"].evaluate("window.__sent", isolated_context=False)
 
 
+@app.post("/__test/rule/{account_id}")
+async def rule(account_id: int):
+    with get_session() as s:
+        r = CommentRule(platform="douyin", account_id=account_id, mode="auto_reply", target_kind="self", enabled=False, templates='["谢谢"]')
+        s.add(r)
+        s.commit()
+        return {"id": r.id}
+
+
+@app.post("/__test/task/{account_id}/{rule_id}")
+async def task(account_id: int, rule_id: int, body: dict):
+    with get_session() as s:
+        t = CommentTask(account_id=account_id, rule_id=rule_id, aweme_id="1", target_comment_id=body["nick"], target_nick=body["nick"],
+                        target_text=body["text"], content="规则拟的回复", status=body["status"])
+        s.add(t)
+        s.commit()
+        return {"id": t.id}
+
+
+@app.post("/__test/run/{rule_id}")
+async def run_rule(rule_id: int, rows: list[list[str]]):
+    """试跑一次规则。评论由测试给出，不去平台上读。"""
+    async def found(*_):
+        return [{"aweme_id": "2", "target_comment_id": n, "target_nick": n, "source_text": x} for n, x in rows], ""
+    runtime.engine._discover_targets = found
+    runtime.engine.risk.preflight = lambda *_: SimpleNamespace(allowed=True, reason="", signal="", next_allowed_at=None)      # 连着试跑，不等间隔
+    return await runtime.engine.preview_comment_rule(rule_id)
+
+
+@app.post("/__test/send-task/{task_id}")
+async def send_task(task_id: int):
+    r = await runtime.engine._execute_comment_task_locked(task_id)
+    with get_session() as s:
+        return {"status": s.get(CommentTask, task_id).status, "ok": r["ok"]}
+
+
 app.router.routes.insert(0, app.router.routes.pop())
-for _ in range(3):
+for _ in range(7):
     app.router.routes.insert(0, app.router.routes.pop(-1)) if app.router.routes[-1].path.startswith("/__test") else None
 uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[2]), log_level="warning")

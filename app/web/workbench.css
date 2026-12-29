@@ -198,7 +198,7 @@ button.pswitch-pop-item.active {
 main .card { margin:0; padding:20px 0; border:0; border-radius:0; background:transparent; box-shadow:none; }
 main .card:hover { box-shadow:none; }
 main [data-panel]:not([data-panel="overview"]) > .card,
-.wb-tabpanel > div > .card {
+:is(.wb-tabpanel > div, .ib-section) > .card {
   margin:0;
   padding:18px 22px 22px;
   background:var(--surface-card);
@@ -207,7 +207,7 @@ main [data-panel]:not([data-panel="overview"]) > .card,
   box-shadow:var(--sh-card);
 }
 main [data-panel]:not([data-panel="overview"]) > .card:hover,
-.wb-tabpanel > div > .card:hover {
+:is(.wb-tabpanel > div, .ib-section) > .card:hover {
   border-color:color-mix(in srgb,var(--border-card) 86%,var(--acc));
   box-shadow:var(--sh-card);
 }
@@ -310,8 +310,8 @@ button.wb-tab::after { content:""; position:absolute; bottom:0; left:0; right:0;
 button.wb-tab[data-state="active"]::after { background:var(--acc); }
 .wb-tabpanel, .wb-tabpanel > div { min-width:0; }
 .wb-tabpanel { outline-offset:4px; }
-.wb-tabpanel > div > .card { margin-top:12px; }
-.wb-tabpanel > div > .card + .card { margin-top:16px; }
+:is(.wb-tabpanel > div, .ib-section) > .card { margin-top:12px; }
+:is(.wb-tabpanel > div, .ib-section) > .card + .card { margin-top:16px; }
 .wb-tabpanel:focus-visible { outline:2px solid var(--acc); }
 /* Overview: Three-tier Liquid Glass Workbench — crisp elevated content surfaces. */
 [data-panel="overview"] {
@@ -877,7 +877,7 @@ main .publish-permissions { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .brand { flex:1; }
   .shell main { padding:24px 20px 48px; }
   main [data-panel]:not([data-panel="overview"]) > .card,
-  .wb-tabpanel > div > .card { padding:16px 18px; }
+  :is(.wb-tabpanel > div, .ib-section) > .card { padding:16px 18px; }
   .page-context { display:flex; flex-wrap:wrap; gap:16px; }
   .page-context-main { flex-basis:100%; }
   .page-context h2 { font-size:25px; }
@@ -924,7 +924,7 @@ main .publish-permissions { grid-template-columns:repeat(2,minmax(0,1fr)); }
 @media(max-width:600px) {
   .shell main { padding:20px 16px 40px; }
   main [data-panel]:not([data-panel="overview"]) > .card,
-  .wb-tabpanel > div > .card { padding:14px 12px; border-radius:var(--r-md); }
+  :is(.wb-tabpanel > div, .ib-section) > .card { padding:14px 12px; border-radius:var(--r-md); }
   .page-context { padding-bottom:12px; }
   .page-desc { font-size:13px; }
   .wb-attention { padding:18px 16px; gap:16px; }
@@ -1858,7 +1858,7 @@ button.wb-tab {
   font-size:13.5px;
   gap:7px;
 }
-.wb-tabpanel > div > .card { margin-top:12px; }
+:is(.wb-tabpanel > div, .ib-section) > .card { margin-top:12px; }
 .form-grid { gap:16px 18px; }
 .field-help, .hint { margin-top:6px; line-height:1.65; }
 main .form-note, main .platform-callout {
@@ -3504,13 +3504,13 @@ html[data-motion="reduced"] .mx-modal-card { animation:none !important; }
 /* ── Core Business Pages: Hub / DM, Publish, Queue / Risk, Settings & Shared Lists ── */
 /* Shared quiet main cards & tables across all business panels */
 main [data-panel]:not([data-panel="overview"]) > .card,
-.wb-tabpanel > div > .card {
+:is(.wb-tabpanel > div, .ib-section) > .card {
   border-radius:22px;
   border:1px solid var(--surface-quiet-border);
   box-shadow:var(--sh-card);
 }
 main [data-panel]:not([data-panel="overview"]) > .card:hover,
-.wb-tabpanel > div > .card:hover {
+:is(.wb-tabpanel > div, .ib-section) > .card:hover {
   border-color:var(--surface-quiet-border-hover);
   box-shadow:var(--sh-card);
 }

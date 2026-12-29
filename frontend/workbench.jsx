@@ -73,13 +73,14 @@ for (const key of ["comments", "danmaku"]) {
 }
 
 // Configuration is progressively disclosed; the search/record tools stay first.
+const RULE_PLATFORMS = ["douyin", "xhs", "kuaishou", "bilibili", "instagram", "twitter", "facebook", "youtube"];
 const groupSpecs = {
   accounts: [["accounts", "账号矩阵"], ["runtime", "浏览器内核"], ["adspower", "AdsPower"], ["proxies", "代理池"]],
   settings: [["appearance", "外观与体验"], ["downloads", "下载设置"], ["ai", "AI 文案"], ["transcript", "文案提取"], ["engine", "采集与运行"], ["douyin-cli", "抖音官方 CLI"], ["channels", "视频号微信通道"], ["diagnostics", "日志与诊断"]],
   monitors: [["targets", "监控目标"], ["records", "作品记录"]],
   comments: [["targets", "监控目标"], ["records", "评论记录"]],
   danmaku: [["targets", "监控目标"], ["records", "弹幕记录"]],
-  autocomment: [["rules", "评论规则"], ["tasks", "任务与审核"]],
+  autocomment: [["inbox", "评论回复", ["douyin", "shipinhao", "kuaishou", "bilibili", "xhs"]], ["rules", "评论规则", RULE_PLATFORMS, true], ["tasks", "任务与审核", RULE_PLATFORMS, true]],
   publish: [["editor", "单号精细发布", null, true], ["matrix", "矩阵多号群发", null, false, "同平台多号群发"], ["records", "发布记录"], ["published", "已发布作品", ["xhs", "rednote"], true]],
   notifications: [["channels", "通知渠道"], ["history", "推送记录"], ["webhooks", "Webhook 订阅"]],
   "risk-control": [["status", "账号状态"], ["rules", "风控规则"]],
@@ -87,7 +88,7 @@ const groupSpecs = {
 };
 const groups = Object.entries(groupSpecs).map(([key, spec]) => {
   const panel = panels.get(key);
-  const nodes = [...panel.children].filter(node => node.classList.contains("card"));
+  const nodes = [...panel.children].filter(node => node.dataset.section);
   const target = document.createElement("div");
   target.className = "wb-section-tabs";
   panel.prepend(target);
@@ -193,7 +194,7 @@ function NodeHost({ node, className = "" }) {
 const tabSetters = new Map();
 function SectionTabs({ group, platform, globalMode }) {
   const visible = group.items
-    .filter(item => (!item.singlePfOnly || !globalMode) && !item.node.hidden && (!item.platforms || item.platforms.includes(platform)))
+    .filter(item => (!item.singlePfOnly || !globalMode) && !item.node.hidden && (globalMode || !item.platforms || item.platforms.includes(platform)))
     .map(item => ({ ...item, label: !globalMode && item.singleLabel ? item.singleLabel : item.label }));
   const [value, setValue] = useState(() => visible[0]?.value || group.items[0].value);
   const root = useRef(null), list = useRef(null), previous = useRef(value), prevGlobal = useRef(globalMode);
@@ -219,6 +220,7 @@ function SectionTabs({ group, platform, globalMode }) {
       list.current?.querySelector('[data-state="active"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
       previous.current = value;
     }
+    window.dispatchEvent(new CustomEvent("creatorhub:section", { detail: { key: group.key, value } }));
   }, [value]);
   return <Tabs.Root ref={root} value={value} onValueChange={setValue} className="wb-tabs">
     <Tabs.List ref={list} className="wb-tablist" aria-label={visible.map(item => item.label).join("、")} onKeyDown={e => {
@@ -495,7 +497,7 @@ function App() {
         <button type="button" className="ghost wb-icon-button" aria-label="刷新当前页面" title="刷新当前页面" aria-busy={retrying} data-feedback={refreshFeedback === "已刷新" ? "success" : undefined} onClick={retry} disabled={retrying || !online}><Icon name={refreshFeedback === "已刷新" ? "check" : "refresh"} /></button>
         <span className="wb-refresh-feedback" role="status">{retrying ? "正在刷新…" : refreshFeedback}</span>
       </span>
-      {composers[ctx.tab] && (!ctx.globalMode || ctx.tab === "notifications") && <button type="button" id="wb-create" onClick={() => openComposer(ctx.tab)}><Icon name="plus" />{composerTitle(ctx.tab, ctx.platform)}</button>}
+      {composers[ctx.tab] && (!ctx.globalMode || ctx.tab === "notifications") && !(ctx.tab === "autocomment" && !RULE_PLATFORMS.includes(ctx.platform)) && <button type="button" id="wb-create" onClick={() => openComposer(ctx.tab)}><Icon name="plus" />{composerTitle(ctx.tab, ctx.platform)}</button>}
       {ctx.tab === "overview" && <button type="button" onClick={() => { bridge.navigate("publish", true); setTimeout(() => window.CreatorHubWorkbench?.showSection?.("publish", ctx.globalMode ? "matrix" : "editor"), 0); }}><Icon name="send" />{ctx.globalMode ? "矩阵多号群发" : `发布 ${PF_MAP[ctx.platform]?.name || "平台"} 内容`}</button>}
       {ctx.tab === "growth-monitor" && <button type="button" onClick={() => window.dispatchEvent(new Event("creatorhub:growth:create"))}><Icon name="plus" />新建增长监控</button>}
       {ctx.tab === "feed-collections" && <button type="button" onClick={() => window.dispatchEvent(new Event("creatorhub:feed:create"))}><Icon name="plus" />新建推荐流任务</button>}

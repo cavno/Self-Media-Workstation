@@ -1,19 +1,23 @@
-// 15b-inbox.js — 评论回复：同步账号窗口里显示的评论，AI 归类和拟答，由人在窗口里点“发送”。
+// 15b-inbox.js — “自动评论”里的“评论回复”：同步账号窗口里显示的评论，AI 归类和拟答，由人在窗口里点“发送”。
 const Inbox = (() => {
   const GROUPS = [["review", "待看"], ["manual", "待定，要人回"], ["new", "待归类"], ["filled", "已填入，等发送"], ["skip", "不用回"], ["done", "已处理"]];
-  const OUTCOME = { sent: "已发出", elsewhere: "在别处回过", ignored: "不回" };
+  const OUTCOME = { sent: "已发出", elsewhere: "在别处回过", rule: "规则已自动回复", ignored: "不回" };
   let accounts = [], aims = {}, acc = 0, data = null, group = "review", timer = null, profile = null, corpus = [], pulled = null, note = "", busy = false;
   const drafts = new Map();   // 正在改、还没存的回复
   const auto = () => { try { return localStorage.getItem("ch-inbox-auto") !== "0"; } catch (e) { return true; } };
   const post = (path, body, method = "POST") => api("/api/smart" + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const showing = () => CURRENT_TAB === "autocomment" && !!$("ib-top")?.getClientRects().length;
   const fail = e => toast(e.message, "err");
 
   async function enter() {
+    if (!showing()) return;
     try {
       const r = await api("/api/smart/accounts");
-      accounts = r.accounts; aims = r.aims;
+      accounts = r.accounts.filter(a => GLOBAL_MODE || a.platform === PLATFORM); aims = r.aims;
       let last = 0; try { last = Number(localStorage.getItem("ch-inbox-acc")); } catch (e) {}
+      const before = acc;
       acc = [acc, last, accounts.find(a => a.platform === PLATFORM)?.id, accounts[0]?.id].find(i => accounts.some(a => a.id === i)) || 0;
+      if (acc !== before) { pulled = null; note = ""; drafts.clear(); }
       await Promise.all([loadProfile(), loadEngine(), refresh()]);
       if (acc && !profile.consent) $("ib-profile").open = true;
     } catch (e) { fail(e); }
@@ -21,7 +25,7 @@ const Inbox = (() => {
   }
   // 页面开着、窗口也开着时才同步：只读窗口里已经显示的内容
   async function tick() {
-    if (CURRENT_TAB !== "inbox") return;
+    if (!showing()) return;
     if (!document.hidden && acc && !busy) {
       try { if (data?.window && data.consent) await pull(true); await refresh(); } catch (e) {}
     }
@@ -81,6 +85,7 @@ const Inbox = (() => {
     const cites = c.cites.map(x => [x.where || x.id, x.quote && `“${x.quote}”`].filter(Boolean).join("：")).join("；");
     return `<article class="ib-card" data-id="${c.id}">${head}<div class="ib-meta">${kinds}${c.error ? `<span class="pill failed">${esc(c.error)}</span>` : ""}</div>${aim}
       <textarea rows="3" aria-label="回复" placeholder="${c.status === "new" ? "等 AI 拟答，也可以自己写" : "自己写回复"}" oninput="Inbox.typing(${c.id}, this.value)" onchange="Inbox.save(${c.id})">${esc(text)}</textarea>
+      ${c.rule ? `<p class="ib-above">自动评论规则也给这条拟了回复（${c.rule.status === "draft" ? "草稿待审" : c.rule.status === "pending" ? "排队中" : "正在发送或待确认"}）：${esc(c.rule.content)}\n在这里填入并发出后，规则那条不会再发。</p>` : ""}
       ${list ? `<ul class="ib-checks">${list}</ul>` : ""}${cites ? `<p class="field-help">依据：${esc(cites)}</p>` : ""}
       <div class="ib-actions">
         ${c.status === "filled"
@@ -175,3 +180,4 @@ const Inbox = (() => {
   };
 })();
 window.Inbox = Inbox;
+window.addEventListener("creatorhub:section", e => { if (e.detail.key === "autocomment" && e.detail.value === "inbox") Inbox.enter(); });

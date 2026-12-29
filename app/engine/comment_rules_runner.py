@@ -31,6 +31,7 @@ from app.platforms.facebook import parse_facebook_aweme, post_url as fb_post_url
 from app.platforms.youtube import parse_youtube_aweme, video_url as yt_video_url
 from app.platforms.xhs import XhsApiError, flatten_comments as flatten_xhs_comments, parse_note_brief, parse_comment as parse_xhs_comment
 from app.risk import OperationKind, RiskCategory, classify_platform_error
+from app.smart import overlap
 
 VALID_COMPOSE_MODES = ("template_only", "ai_with_fallback", "ai_only_draft", "ai_only_skip")
 VALID_MATCH_MODES = ("all", "any", "all_terms", "regex")
@@ -584,6 +585,10 @@ class CommentRuleRunnerMixin:
                 .where(CommentTask.status.in_(_ACTIVE_QUOTA_STATUSES))
             ).all())
 
+            # 人在“评论回复”里处理过、正等人点发送，或者标了要人回的，规则不再回
+            by_person = (overlap.person_index(s, rf["account_id"], (*overlap.BY_PERSON, "manual"))
+                         if rf["mode"] == "auto_reply" else None)
+
             # 读取近期已生成文案用于 AI 避重
             recent_rows = s.exec(
                 select(CommentTask.content)
@@ -614,6 +619,7 @@ class CommentRuleRunnerMixin:
             skip = {
                 "dup": 0, "skip_kw": 0, "filter": 0, "scope": 0,
                 "short": 0, "age": 0, "ai_fail": 0, "empty": 0, "cap": 0,
+                "person": 0,
             }
             ai_consecutive_fail = 0
 
@@ -627,6 +633,9 @@ class CommentRuleRunnerMixin:
                     continue
                 if rf["mode"] == "auto_comment" and c["aweme_id"] in acct_commented:
                     skip["dup"] += 1
+                    continue
+                if by_person and by_person.find(c.get("target_nick", ""), c.get("source_text", "") or "", c.get("work_desc") or ""):
+                    skip["person"] += 1
                     continue
 
                 if rf["mode"] == "auto_reply" and rf["comment_scope"] != "all":
@@ -780,6 +789,8 @@ class CommentRuleRunnerMixin:
                 parts.append(f'{skip["age"]}条超出时效范围')
             if skip["dup"]:
                 parts.append(f'{skip["dup"]}条已生成过/已评论过')
+            if skip["person"]:
+                parts.append(f'{skip["person"]}条已在“评论回复”里处理或标为要人回')
             if skip["ai_fail"]:
                 parts.append(f'{skip["ai_fail"]}条 AI 生成失败跳过')
             if skip["empty"]:

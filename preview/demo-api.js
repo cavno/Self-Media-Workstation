@@ -1077,6 +1077,8 @@
         ai_default_preset_id: demoAiConfig.default_preset_id,
       };
     }
+    if (path === "/api/smart/accounts") return { accounts: [], aims: {} };
+    if (path === "/api/smart/engine") return { config: { engine: "agy", agy_model: "", channel_id: "", channel_model: "" }, channels: [], label: "Agy" };
     if (path === "/api/comment-rules") return ["shipinhao", "rednote", "tiktok"].includes(platform) ? [] : commentRules(platform);
     if (path === "/api/comment-tasks/stats") {
       const rows = ["shipinhao", "rednote", "tiktok"].includes(platform) ? [] : commentTasks(platform);
