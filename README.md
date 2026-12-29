@@ -72,15 +72,19 @@ AI 引擎默认用本机的 Agy CLI：先安装并运行 `agy login` 登录。�
 
 **在 Windows 上使用**
 
-1. 安装 [Python](https://www.python.org/downloads/windows/)（选 “Windows installer (64-bit)”，3.12 或更新），安装时勾选 “Add python.exe to PATH”。
-2. 下载[代码压缩包](https://github.com/cavno/Self-Media-Workstation/archive/refs/heads/main.zip)，右键“全部解压缩”，放到固定的位置，例如 `D:\workbench`。不要在压缩包里直接运行。
-3. 双击里面的 `start.cmd`。第一次要联网下载依赖和浏览器，装好后自动打开 <http://127.0.0.1:8000>。使用时不要关掉黑色窗口。
+和官方安装版一样：程序、账号登录、配置和数据都在自己的电脑上，网页只是操作界面。
 
-更新：重新下载压缩包，解压后覆盖原来的文件。账号和数据在 `data` 文件夹和 `config.yaml` 里，压缩包不含它们，不会被覆盖。
+1. 到 [Actions](https://github.com/cavno/Self-Media-Workstation/actions/workflows/windows-installer.yml) 打开最近一次成功的构建，在页面底部的 Artifacts 里下载 `CreatorHub-Windows-Installer`，解压。
+2. 双击 `CreatorHub-Setup-版本-windows-x64.exe` 安装，以后点桌面图标打开。不用装 Python。
+3. 有新版时，重新运行新的安装包，账号和数据保留在 `%LOCALAPPDATA%\CreatorHub\user-data`。
+
+下面“快速开始”里的 Releases 是官方版本，没有新增的两页；装了官方版，再运行上面的安装包即可。
+
+也可以不用安装包，直接运行源码：安装 [Python](https://www.python.org/downloads/windows/) 3.12 或更新（勾选 “Add python.exe to PATH”），下载[代码压缩包](https://github.com/cavno/Self-Media-Workstation/archive/refs/heads/main.zip)并全部解压，双击 `start.cmd`。这种方式的数据在程序文件夹的 `data` 和 `config.yaml` 里，和安装版互不相通。
 
 **放到云服务器上**：用浏览器打开网址就能用，电脑上不用装东西，步骤见[部署说明](deploy/server/README.md)。
 
-**跟进官方更新**：官方安装包和桌面版的自动更新里没有这两页，更新后会被官方版本替换。同步官方的新版本：`git remote add creatorhub https://github.com/3441293738/creatorhub`，再 `git fetch creatorhub && git merge creatorhub/main`。
+**跟进官方更新**：官方安装包里没有这两页。同步官方的新版本：`git remote add creatorhub https://github.com/3441293738/creatorhub`，再 `git fetch creatorhub && git merge creatorhub/main`。
 
 **改代码**：新增部分在 `app/smart/`、`app/api/smart_comments.py`、`app/api/studio.py`、`frontend/app/15b-inbox.js`、`frontend/app/15c-studio.js`；放在服务器上用的部分在 `app/remote_access.py`、`app/api/desk.py`、`frontend/app/15d-desk.js`、`deploy/server/`。测试在 `tests/`，运行 `python -m pytest tests`。
 

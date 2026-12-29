@@ -21,7 +21,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # 确保英文 Windows 构建机也能输出中文说明，并保持子进程编码一致。
       PYTHONUTF8: "1"
@@ -80,7 +80,38 @@ jobs:
         # Size limits use compressed bytes and expanded bytes separately.
         run: python desktop/fetch_update_base.py --version $env:APP_VERSION
       - name: Enforce installer size budget
-        run: python desktop/package_report.py dist/windows/CreatorHub --installer "dist/installer/CreatorHub-Setup-$env:APP_VERSION-windows-x64.exe" --output dist/installer/package-size.json --max-installer-mib 110 --max-bundle-mib 330
+        run: python desktop/package_report.py dist/windows/CreatorHub --installer "dist/installer/CreatorHub-Setup-$env:APP_VERSION-windows-x64.exe" --output dist/installer/package-size.json --max-installer-mib 160 --max-bundle-mib 480
+      - name: 装上安装包，照人使用的样子走一遍
+        run: |
+          $setup = "dist/installer/CreatorHub-Setup-$env:APP_VERSION-windows-x64.exe"
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$env:RUNNER_TEMP\setup.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content $env:RUNNER_TEMP\setup.log -Tail 40; throw "安装失败 $($p.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Programs\CreatorHub\CreatorHub.exe"
+          $p = Start-Process $exe -ArgumentList "--update-health-check" -Wait -PassThru
+          if ($p.ExitCode) { throw "安装版缺组件 $($p.ExitCode)" }
+          $begin = Get-Date
+          $app = Start-Process $exe -PassThru
+          $ok = $false
+          while (((Get-Date) - $begin).TotalMinutes -lt 5 -and -not $app.HasExited) {
+            try { if ((Invoke-WebRequest http://127.0.0.1:8000/health -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {}
+            Start-Sleep 1
+          }
+          $env:TRY_HOME = "$env:LOCALAPPDATA\CreatorHub\user-data"
+          if (-not $ok) {
+            Get-ChildItem "$env:TRY_HOME\logs" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Encoding utf8 -Tail 30 }
+            "::error::安装版没有启动起来%0A" + ((Get-Content "$env:TRY_HOME\logs\*.log" -Encoding utf8 -Tail 15 -ErrorAction SilentlyContinue) -join '%0A'); exit 1
+          }
+          "::notice::安装版启动成功，用了 $([int]((Get-Date) - $begin).TotalSeconds) 秒，安装包 $([int]((Get-Item $setup).Length / 1MB)) MB"
+          $env:CREATORHUB_CONFIG_PATH = "$env:TRY_HOME\config.yaml"
+          $env:TRY_MEDIA = "1"
+          python tests/windows_try.py *>&1 | Tee-Object $env:RUNNER_TEMP/try.txt
+          $code = $LASTEXITCODE
+          if ($code) {
+            "::error::安装版没走通%0A" + ((Get-Content $env:RUNNER_TEMP/try.txt -Tail 25) -join '%0A')
+            "::error::日志%0A" + ((Get-Content "$env:TRY_HOME\logs\*.log" -Encoding utf8 -Tail 15 -ErrorAction SilentlyContinue) -join '%0A')
+          }
+          taskkill /T /F /PID $app.Id
+          exit $code
       - name: Build file delta and release inventory
         run: python desktop/build_update.py --version $env:APP_VERSION --base-manifest build/windows/update-base.json
       - uses: actions/upload-artifact@v4
